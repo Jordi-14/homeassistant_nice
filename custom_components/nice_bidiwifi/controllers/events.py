@@ -119,6 +119,7 @@ class NiceEventController(RuntimeController):
     def _reset_obstruction_observation(self) -> None:
         """Require a fresh observation after the event stream reconnects."""
         self._obstruction_state = None
+        self._coordinator.diagnostic_state.obstacle_probed = False
         self._coordinator.incidents.new_session()
         self._coordinator.diagnostic_runtime.invalidate()
         self._coordinator.receiver.invalidate()
@@ -140,16 +141,14 @@ class NiceEventController(RuntimeController):
             self._obstruction_reconnect_count = reconnect_count
             self._reset_obstruction_observation()
 
-    def reconcile_polled_obstacle(self, status: NiceStatus) -> NiceStatus:
-        """Keep a live obstacle value when a poll has no current observation."""
+    def prepare_polled_obstacle(self, status: NiceStatus) -> NiceStatus:
+        """Filter missing/DMP values before the ordered observation reducer."""
         self._sync_obstruction_connection()
         if status.obstacle is not None and "NHK/Obstruct" in (
             status.fresh_registers
             if status.fresh_registers is not None
             else status.registers
         ):
-            self._obstruction_state = status.obstacle
-            self._suppress_initial_obstruction = False
             return status
         if self._obstruction_state is not None:
             return replace(
@@ -157,6 +156,18 @@ class NiceEventController(RuntimeController):
                 obstacle=self._obstruction_state,
                 observed_fields=declared_fields(status) - {"obstacle"},
             )
+        return status
+
+    def reconcile_polled_obstacle(self, status: NiceStatus) -> NiceStatus:
+        """Accept a quiet baseline only after newer live observations win."""
+        status = self.prepare_polled_obstacle(status)
+        if status.obstacle is not None and "NHK/Obstruct" in (
+            status.fresh_registers
+            if status.fresh_registers is not None
+            else status.registers
+        ):
+            self._obstruction_state = status.obstacle
+            self._suppress_initial_obstruction = False
         return status
 
     # LOCAL-DIAGNOSTIC(pr55): speed check for implausible travel.

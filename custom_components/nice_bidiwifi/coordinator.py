@@ -64,7 +64,7 @@ from .connection import (
 from .connection_router import NiceConnectionRouter
 from .command_executor import CommandExecutor
 from .models.status import STATE_OPENING, STATE_CLOSING
-from .observations import ObservationStore
+from .observations import ObservationStore, declared_fields
 from .feature_runtime import FeatureRuntime
 from .configuration import ControllerConfiguration
 from .incidents import IncidentTimeline
@@ -332,8 +332,8 @@ class NiceBidiDataUpdateCoordinator(
         """Fetch state from the BiDi."""
         if self.observations.closed:
             return self.data or _unknown_status()
-        token = self.observations.begin_poll(self.data)
         self.event_controller.ensure_registered()
+        token = self.observations.begin_poll(self.data)
         try:
             if self.connection_runtime.state == CONNECTION_STATE_FAILED:
                 self._set_connection_state(CONNECTION_STATE_RECONNECTING)
@@ -362,8 +362,9 @@ class NiceBidiDataUpdateCoordinator(
 
         if token.generation != self.observations.generation or self.observations.closed:
             return self.data or self.observations.snapshot()
-        status = self.event_controller.reconcile_polled_obstacle(status)
+        status = self.event_controller.prepare_polled_obstacle(status)
         status = self.observations.apply_poll(status, token)
+        status = self.event_controller.reconcile_polled_obstacle(status)
         self.diagnostic_runtime.record_poll(status)
         self.incidents.measurement(self.position_controller._normalize_live_scalar_status(status))
         self._track_controller_limits(status)
@@ -592,9 +593,10 @@ class NiceBidiDataUpdateCoordinator(
             nhk_read = True
             obstacle = None
             try:
-                obstacle = self._store_nhk_status_fields(
+                nhk_status = self._store_nhk_status_fields(
                     self.client.read_nhk_status(preemptible=True)
-                ).obstacle
+                )
+                obstacle = nhk_status.obstacle
             except NiceReadPreemptedError:
                 self.diagnostic_state.obstacle_probed = False  # a command won the session: retry
                 self._set_obstacle_seed("preempted")
@@ -605,14 +607,7 @@ class NiceBidiDataUpdateCoordinator(
                     self._set_obstacle_seed("no_value")
                 else:
                     self._set_obstacle_seed(f"seeded_{str(obstacle).lower()}")
-                    status = replace(
-                        status,
-                        obstacle=obstacle,
-                        registers={
-                            **status.registers,
-                            "NHK/Obstruct": str(obstacle).lower(),
-                        },
-                    )
+                    status = self._merge_nhk_obstacle(status, nhk_status)
         elif (
             status.obstacle is None
             and not self.diagnostic_state.obstacle_probed
@@ -623,10 +618,43 @@ class NiceBidiDataUpdateCoordinator(
         if include_extended and not nhk_read:
             try:
                 # one NHK STATUS per extended scan: module clock and event counters
-                self._store_nhk_status_fields(self.client.read_nhk_status(preemptible=True))
+                nhk_status = self._store_nhk_status_fields(
+                    self.client.read_nhk_status(preemptible=True)
+                )
+                status = self._merge_nhk_obstacle(status, nhk_status)
             except NiceBidiError as err:  # optional; a pending command or no STATUS support
                 _LOGGER.debug("Nice NHK STATUS fields not read: %r", err)
         return status
+
+    @staticmethod
+    def _merge_nhk_obstacle(
+        status: NiceBidiStatus, nhk_status: NiceBidiStatus
+    ) -> NiceBidiStatus:
+        """Publish an explicit NHK field without replacing DMP motion/position."""
+        if nhk_status.obstacle is None or "obstacle" not in declared_fields(nhk_status):
+            return status
+        return replace(
+            status,
+            obstacle=nhk_status.obstacle,
+            registers={
+                **status.registers,
+                "NHK/Obstruct": nhk_status.registers.get(
+                    "NHK/Obstruct", str(nhk_status.obstacle).lower()
+                ),
+            },
+            observed_fields=declared_fields(status) | {"obstacle"},
+            fresh_registers=frozenset(
+                status.fresh_registers
+                if status.fresh_registers is not None
+                else status.registers
+            ) | {"NHK/Obstruct"},
+            observation_times={
+                **(status.observation_times or {}),
+                "obstacle": (nhk_status.observation_times or {}).get(
+                    "obstacle", time.monotonic()
+                ),
+            },
+        )
 
     # LOCAL-DIAGNOSTIC(pr55): obstacle seed outcome for diagnostics.
     # Built to diagnose one controller fault (ROBUSR10 + BiDi-WiFi 2.6.4, PR #55

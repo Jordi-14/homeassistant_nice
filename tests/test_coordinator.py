@@ -261,7 +261,11 @@ async def test_update_data_reads_status_and_caches_device_info(
 
     result = await instance._async_update_data()
 
-    assert result == replace(client.read_status_result, last_maneuvers_stale=False)
+    assert result == replace(
+        client.read_status_result,
+        last_maneuvers_stale=False,
+        registers={**client.read_status_result.registers, "NHK/Obstruct": "true"},
+    )
     assert instance.device_info is client.read_info_result
     assert instance.connection_state == coordinator_module.CONNECTION_STATE_CONNECTED
     assert instance.active_connection_route == "local"
@@ -320,7 +324,11 @@ async def test_update_data_ignores_device_info_read_errors(
 
     result = await instance._async_update_data()
 
-    assert result == replace(client.read_status_result, last_maneuvers_stale=False)
+    assert result == replace(
+        client.read_status_result,
+        last_maneuvers_stale=False,
+        registers={**client.read_status_result.registers, "NHK/Obstruct": "true"},
+    )
     assert instance.device_info is None
     assert client.info_reads == 1
 
