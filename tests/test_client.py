@@ -240,6 +240,40 @@ def test_read_status_combines_registers_into_status() -> None:
     assert status.last_stop_reason == "obstacle_by_encoder"
 
 
+@pytest.mark.parametrize(
+    ("stop_byte", "expected"),
+    [(0x11, "photo_open"), (0x0A, "photo"), (0x1E, "loop_1"), (105, "radio_command_5")],
+)
+def test_read_status_decodes_stop_reasons_above_eight(
+    stop_byte: int, expected: str
+) -> None:
+    """Test stop causes the register reports above the original 0 to 8 map."""
+
+    class StatusClient(NiceBidiClient):
+        def _t4_request_locked(self, protocol, plain_payload, daddr, dendpoint, tout_ms):
+            # A 27-byte 04/D0 buffer: only byte 0 carries the stop cause.
+            values = {
+                (0x04, 0x01): b"\x02",
+                (0x04, 0x11): (5000).to_bytes(2, "big"),
+                (0x04, 0x18): (10000).to_bytes(2, "big"),
+                (0x04, 0x19): (0).to_bytes(2, "big"),
+                (0x04, 0xD0): bytes([stop_byte]) + bytes(26),
+            }
+            key = (plain_payload[9], plain_payload[10])
+            if key not in values:
+                return b"<Response><Error><Code>14</Code></Error></Response>", []
+            return b"<Response />", [_dmp_response(*key, values[key])]
+
+    status = StatusClient(
+        "192.0.2.10",
+        443,
+        NiceBidiCredentials("user", "AA" * 32, "AA:BB:CC:DD:EE:FF"),
+    )._read_status_locked(include_extended=True)
+
+    assert status.last_stop_reason == expected
+    assert status.last_stop_reason_code == stop_byte
+
+
 @pytest.mark.parametrize("status_byte", [0x10, 0x11, 0x12])
 def test_read_status_decodes_partial_open_variants(status_byte: int) -> None:
     """Test partial-open status variants reported by some controllers."""
