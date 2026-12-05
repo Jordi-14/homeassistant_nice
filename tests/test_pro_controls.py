@@ -12,6 +12,7 @@ from custom_components.nice_bidiwifi.controller_menu import CONF_PRO_CONTROLS
 from custom_components.nice_bidiwifi.entities.configuration import (
     configuration_controls,
 )
+from custom_components.nice_bidiwifi.errors import NiceResponseError, ProtocolLayer
 from custom_components.nice_bidiwifi.options_flow import NiceAccessOptionsFlow
 from custom_components.nice_bidiwifi.protocol.nhk.access import (
     PairedUser,
@@ -59,6 +60,20 @@ async def test_pro_mode_rejects_non_admin_before_menu_or_option_change(hass):
     assert result['errors']['base'] == 'pro_controls_unavailable'
     assert not owner.controller_menu.enabled
     owner.client.read_controller_menu.assert_not_called()
+    assert owner.client.dmp_writes == []
+    await owner.async_shutdown()
+
+
+@pytest.mark.parametrize(('code', 'expected'), [('5', 'pro_controls_unsupported'), ('14', 'pro_controls_unavailable')])
+async def test_pro_mode_reports_module_that_rejects_t4_requests(hass, code, expected):
+    flow, owner = await pro_flow(hass)
+    owner.client.read_controller_menu = Mock(side_effect=NiceResponseError(
+        f'<Error><Code>{code}</Code></Error>', layer=ProtocolLayer.NHK, code=code,
+        request_type='T4_REQUEST', unsupported=code == '5'))
+    result = await flow.async_step_pro_controls({CONF_PRO_CONTROLS: True})
+    assert result['type'] is FlowResultType.FORM
+    assert result['errors']['base'] == expected
+    assert not owner.controller_menu.enabled
     assert owner.client.dmp_writes == []
     await owner.async_shutdown()
 

@@ -161,8 +161,10 @@ class NiceAccessOptionsFlow(OptionsFlow):
                     owner.access.require_admin()
                     if not owner.controller_menu.valid() or not all(owner.controller_menu.identity[1:]):
                         raise ValueError("Controller identity or menu incomplete")
-                except Exception:
-                    errors["base"] = "pro_controls_unavailable"
+                except Exception as error:
+                    # NHK Code 5: the module rejects T4_REQUEST itself (e.g. IT4WIFI 0.4.43); retrying cannot help.
+                    unsupported = isinstance(error, NiceResponseError) and error.unsupported
+                    errors["base"] = "pro_controls_unsupported" if unsupported else "pro_controls_unavailable"
             if not errors:
                 options = dict(self._entry.options) | {CONF_PRO_CONTROLS: enabled}
                 self.hass.config_entries.async_update_entry(self._entry, options=options)
