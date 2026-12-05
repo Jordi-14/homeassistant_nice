@@ -675,6 +675,7 @@
       "ecosystem_inspection_failed": "The inspection could not complete. Check the account’s access to this accessory. Any previous capture keeps its original timestamp; no resource or integration connection policy was changed.",
       "ecosystem_core_failed": "A coherent CORE table snapshot could not be captured. Nothing was written or executed.",
       "pro_controls_unavailable": "Could not verify the controller menu or administrator access. Check the connection and try again while the gate is stationary.",
+      "pro_controls_unsupported": "This Wi-Fi module rejects controller parameter requests (NHK Code 5, invalid command), so controller settings cannot be read or changed through it. Gate commands and status are not affected.",
       "receiver_inspection_failed": "Inspection could not complete. Check connectivity, permissions and integration diagnostics.",
       "receiver_inspection_unsupported": "This receiver does not support this query. Its existing functions are unchanged.",
       "receiver_inspection_interrupted": "Inspection yielded to a higher-priority command. Try again while the gate is stationary.",
