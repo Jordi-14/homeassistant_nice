@@ -365,6 +365,7 @@ class NiceBidiDataUpdateCoordinator(
         status = self.event_controller.prepare_polled_obstacle(status)
         status = self.observations.apply_poll(status, token)
         status = self.event_controller.reconcile_polled_obstacle(status)
+        self.event_controller.diagnostic_reports.observe_state(status.state)
         self.diagnostic_runtime.record_poll(status)
         self.incidents.measurement(self.position_controller._normalize_live_scalar_status(status))
         self._track_controller_limits(status)

@@ -247,6 +247,7 @@ async def async_get_config_entry_diagnostics(
             ),
             "event_count": coordinator.protocol_event_count,
             "malformed_event_count": coordinator.malformed_protocol_event_count,
+            "diagnostic_reports": coordinator.event_controller.diagnostic_reports.diagnostics(),
             # LOCAL-DIAGNOSTIC(pr55): abnormal-stop counter; see controllers/events.py:_check_abnormal_stop.
             "abnormal_stop_count": coordinator.abnormal_stop_count,
             "controller_limits_changed": coordinator.controller_limits_changed,

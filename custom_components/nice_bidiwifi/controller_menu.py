@@ -277,19 +277,21 @@ class ControllerMenu:
             )
         if not self.valid():
             raise NiceParameterError("Fresh controller menu permissions are required")
-        if self.profile is MenuRole.UNKNOWN:
+        profile = self.profile
+        snapshot = self.snapshot
+        if profile is MenuRole.UNKNOWN or snapshot is None:
             raise NiceParameterError(
                 "Fresh module administrator permission and controller identity are required"
             )
         row = next(
             (
                 r
-                for r in self.snapshot.records
+                for r in snapshot.records
                 if r.binding == (setting.group, setting.parameter)
             ),
             None,
         )
-        if row is None or row.is_group or not getattr(row, f"{self.profile}_set"):
+        if row is None or row.is_group or not getattr(row, f"{profile}_set"):
             raise NiceParameterError(
                 "Controller menu does not advertise this write for the selected Pro profile"
             )

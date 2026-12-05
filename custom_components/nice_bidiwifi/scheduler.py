@@ -49,7 +49,9 @@ class SessionScheduler:
         self._depth = 0
         self.closed = False
         self.expired = 0
-        self._on_idle = None
+        self._idle_callbacks = []
+        self._cleaning = False
+        self._cleanup_error = None
 
     def acquire(
         self,
@@ -88,35 +90,75 @@ class SessionScheduler:
                 self._condition.notify_all()
 
     def release(self):
-        callback = None
         with self._condition:
             if self._owner != threading.get_ident():
                 raise RuntimeError("Session released by a non-owner")
             self._depth -= 1
-            if not self._depth:
+            if self._depth:
+                return
+            if not self._idle_callbacks:
                 self._owner = None
-                callback, self._on_idle = self._on_idle, None
                 self._condition.notify_all()
-        if callback is not None:
-            callback()
+                return
+            # Keep ownership until cleanup finishes. Waking a waiter before
+            # closing would let it enter the same TLS session concurrently.
+            self._depth = 1
+            self._priority = OperationPriority.STOP
+            self._cleaning = True
+        self._drain_cleanup()
+
+    def _drain_cleanup(self):
+        while True:
+            with self._condition:
+                if not self._idle_callbacks:
+                    self._owner = None
+                    self._depth = 0
+                    self._cleaning = False
+                    self._condition.notify_all()
+                    return
+                callbacks, self._idle_callbacks = self._idle_callbacks, []
+            for callback in callbacks:
+                try:
+                    callback()
+                except Exception as error:
+                    # Preserve the exchange's original exception. An unexpected
+                    # cleanup failure fences the session instead of reusing it.
+                    with self._condition:
+                        self._cleanup_error = type(error).__name__
+                        self.closed = True
+                        self._condition.notify_all()
+
+    def _queue_cleanup_locked(self, callback):
+        if callback is not None and callback not in self._idle_callbacks:
+            self._idle_callbacks.append(callback)
+        if self._owner is not None or not self._idle_callbacks:
+            return False
+        self._owner = threading.get_ident()
+        self._priority = OperationPriority.STOP
+        self._depth = 1
+        return True
+
+    def defer_cleanup(self, callback):
+        """Close on the current owner at release, or synchronously when idle."""
+        with self._condition:
+            drain = self._queue_cleanup_locked(callback)
+            self._condition.notify_all()
+        if drain:
+            self.release()
 
     def should_yield(self):
         with self._condition:
-            return self.closed or any(
+            return self.closed or bool(self._idle_callbacks) or any(
                 ticket.priority < self._priority for ticket in self._tickets
             )
 
     def cancel_pending(self, on_idle=None):
-        callback = None
         with self._condition:
             self.closed = True
-            if self._owner is None:
-                callback = on_idle
-            else:
-                self._on_idle = on_idle
+            drain = self._queue_cleanup_locked(on_idle)
             self._condition.notify_all()
-        if callback is not None:
-            callback()
+        if drain:
+            self.release()
 
     @contextmanager
     def hold(
@@ -145,6 +187,8 @@ class SessionScheduler:
                 "closed": self.closed,
                 "pending": len(self._tickets),
                 "expired": self.expired,
+                "cleanup_pending": self._cleaning or bool(self._idle_callbacks),
+                "cleanup_error": self._cleanup_error,
                 "active_priority": int(self._priority)
                 if self._owner is not None
                 else None,

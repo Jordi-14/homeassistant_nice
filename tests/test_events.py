@@ -458,7 +458,7 @@ async def test_event_controller_updates_existing_status_fields_and_fallback(
     await asyncio.sleep(0)
     await asyncio.sleep(0)
 
-    assert coordinator.data.state == "opening"
+    assert coordinator.data.state == "closed"
     assert coordinator.data.obstacle is True
     assert coordinator.data.maintenance_count == 10
     assert coordinator.diagnostic_runtime.event_counters["nhk_manoeuvre_count"] == 7001
@@ -1220,8 +1220,15 @@ async def test_issue75_nhk_diagnostic_after_long_open_is_retained(hass, monkeypa
     )
     controller._handle_raw_frame(diagnostic)
     assert controller._nhk_move == started
-    # Duplicate frame and a matching T4 fault must not count the same incident again.
+    # NHK evidence remains available without asserting that it is a fresh stop.
     controller._handle_raw_frame(diagnostic)
+    assert coordinator.abnormal_stop_count == 0
+    report = controller.diagnostic_reports.diagnostics()["last_report"]
+    assert report["raw_codes"]["cause_code"] == "causeCodeX91"
+    assert report["raw_codes"]["basic_diagnostic_code"] == "basicDiagCode00"
+    assert report["raw_codes"]["advanced_diagnostic_code"] == "advDiagCode0000"
+    assert report["intervention_freshness"] == "unknown"
+    # A subsequent explicit T4 fault is still reported by the existing detector.
     clock.now += 0.15
     controller._handle_raw_frame(frame_xml(_nhk_change("stopped")))
     controller._handle_raw_frame(_t4_event("04 02 91 00 00 00"))
@@ -1229,14 +1236,11 @@ async def test_issue75_nhk_diagnostic_after_long_open_is_retained(hass, monkeypa
     assert coordinator.abnormal_stop_count == 1
     assert len(events) == 1
     data = events[0].data
-    assert data["reason"] == "controller_diagnostic"
-    assert data["cause_code"] == "causeCodeX91"
-    assert data["basic_diagnostic_code"] == "basicDiagCode00"
-    assert data["advanced_diagnostic_code"] == "advDiagCode0000"
-    assert data["evidence_source"] == "nhk_diagnostic"
+    assert data["reason"] == "controller_fault"
+    assert data["change_state"] == "force_limiter_intervent"
     assert data["physical_cause"] == "unknown"
     assert data["actor"] == "unknown"
-    assert data["travel_seconds"] == 21
+    assert data["travel_seconds"] is None
     assert coordinator._extended_scan_requests == 1
     await coordinator.async_shutdown()
 

@@ -29,6 +29,7 @@ from custom_components.nice_bidiwifi.const import (
     CONF_T4_TIMEOUT_MS,
     CONF_TARGET_MAC,
 )
+from custom_components.nice_bidiwifi.diagnostic_reports import DiagnosticReports
 from custom_components.nice_bidiwifi.models.administration import (
     NiceGroupSnapshot,
     NiceInterfaceClock,
@@ -474,6 +475,7 @@ class FakeCoordinator:
         self.register_info = {}
         self.parameters = ParameterRepository()
         self.controller_configuration = None
+        self.event_controller = SimpleNamespace(diagnostic_reports=DiagnosticReports({}))
         self.observations = ObservationStore()
         self.tasks = SimpleNamespace(pending=0)
         self.movement_speed_profile = {}

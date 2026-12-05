@@ -12,6 +12,7 @@ import time
 from homeassistant.util import dt as dt_util
 
 from ..errors import NiceProtocolError
+from ..diagnostic_reports import DiagnosticReports
 from ..models.events import NiceEvent, NiceEventCategory, NiceEventKind
 from ..observations import declared_fields
 from ..models.status import STATE_CLOSING, STATE_OPENING, NiceStatus
@@ -80,6 +81,7 @@ class NiceEventController(RuntimeController):
     def __init__(self, owner) -> None:
         super().__init__(owner)
         self.abnormal_stop_count = 0
+        self.diagnostic_reports = DiagnosticReports(owner.config_entry.data)
         self.last_abnormal_stop = None
         self._abnormal_scan_monotonic = None
         self.event_stream_state = EVENT_STREAM_IDLE
@@ -185,12 +187,9 @@ class NiceEventController(RuntimeController):
     # LOCAL-DIAGNOSTIC(pr55): abnormal-stop and implausible-travel detection.
     def _check_abnormal_stop(self, event: NiceEvent) -> NiceEvent:
         """Detect stops that no command explains and travel that cannot be real."""
-        # Preserve the explicit NHK report from #75 independently of the
-        # legacy five-second motion heuristic. This is a reported code, not
-        # proof of a physical obstacle or a general NHK-to-T4 mapping.
+        # NHK diagnostics are pinned separately. A newly received code alone
+        # does not prove a new intervention, particularly after reconnection.
         if event.kind is NiceEventKind.DIAGNOSTIC:
-            if event.cause_code == "causeCodeX91":
-                self._fire_abnormal_stop(event, "controller_diagnostic", time.monotonic())
             # A diagnostic's DoorStatus is context, not a movement boundary
             # for the heuristic (the reported X91 carried "closed" mid-open).
             return event
@@ -455,12 +454,22 @@ class NiceEventController(RuntimeController):
 
     def _apply_event(self, event: NiceEvent) -> None:
         """Update normalized state and event diagnostics."""
+        if event.kind is NiceEventKind.DIAGNOSTIC:
+            self.diagnostic_reports.record(
+                event,
+                session=self._coordinator.incidents.session,
+                observations=self._coordinator.observations,
+                display_position=self._coordinator.data.position
+                if self._coordinator.data is not None else None,
+            )
         if self._coordinator.incidents.duplicate(event):
             self.protocol_event_count += 1
             return
         event = self._coordinator.position_controller._normalize_live_position_event(
             event
         )
+        if event.kind is not NiceEventKind.DIAGNOSTIC:
+            self.diagnostic_reports.observe_state(event.state)
         # LOCAL-DIAGNOSTIC(pr55): abnormal-stop detection; see controllers/events.py:_check_abnormal_stop.
         event = self._check_abnormal_stop(event)
         if event.obstruction is not None:
@@ -524,14 +533,16 @@ class NiceEventController(RuntimeController):
         status = self._coordinator.data or _unknown_status()
         updates: dict[str, object] = {}
         registers = dict(status.registers)
-        if event.state is not None:
+        # A diagnostic's DoorStatus is context, not a fresh motion boundary.
+        live_state = event.kind is not NiceEventKind.DIAGNOSTIC or event.t4_state is not None
+        if live_state and event.state is not None:
             updates["state"] = event.state
-        elif event.raw_state is not None and event.raw_state.casefold() in {
+        elif live_state and event.raw_state is not None and event.raw_state.casefold() in {
             "unknown",
             "unknow",
         }:
             updates["state"] = None
-        if event.raw_state is not None:
+        if event.raw_state is not None and event.kind is not NiceEventKind.DIAGNOSTIC:
             registers["NHK/DoorStatus"] = event.raw_state
         if event.position is not None:
             updates["position"] = event.position

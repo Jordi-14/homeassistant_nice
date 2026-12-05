@@ -574,10 +574,13 @@ class NiceConnectionRouter:
         return lambda: [remove() for remove in removers]
 
     def close(self) -> None:
-        with self._lock.hold(OperationPriority.STOP, allow_closed=True):
-            for client in (self._local, self._cloud):
-                if client is not None:
-                    client.close()
+        """Release sessions on their owner without a competing cleanup timeout."""
+        self._lock.defer_cleanup(self._close_routes)
+
+    def _close_routes(self) -> None:
+        for client in (self._local, self._cloud):
+            if client is not None:
+                client.close()
 
     def shutdown(self) -> None:
         """Fence queued work before waiting for the current exchange to finish."""
