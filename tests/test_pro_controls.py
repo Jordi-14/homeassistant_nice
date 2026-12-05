@@ -64,16 +64,27 @@ async def test_pro_mode_rejects_non_admin_before_menu_or_option_change(hass):
     await owner.async_shutdown()
 
 
-@pytest.mark.parametrize(('code', 'expected'), [('5', 'pro_controls_unsupported'), ('14', 'pro_controls_unavailable')])
-async def test_pro_mode_reports_module_that_rejects_t4_requests(hass, code, expected):
+def _menu_error(layer, code, request_type):
+    return NiceResponseError(f'<Error><Code>{code}</Code></Error>', layer=layer, code=code,
+                             request_type=request_type, unsupported=code == '5')
+
+
+@pytest.mark.parametrize(('failing_call', 'error', 'expected'), [
+    ('read_controller_menu', _menu_error(ProtocolLayer.NHK, '5', 'T4_REQUEST'), 'pro_controls_unsupported'),
+    ('read_controller_menu', _menu_error(ProtocolLayer.NHK, '14', 'T4_REQUEST'), 'pro_controls_unavailable'),
+    ('read_controller_menu', NiceResponseError('DMP unsupported', layer=ProtocolLayer.DMP, code='5',
+                                               request_type='T4_REQUEST', unsupported=True), 'pro_controls_unavailable'),
+    ('read_pairings', _menu_error(ProtocolLayer.NHK, '5', 'PAIRINGS'), 'pro_controls_unavailable'),
+], ids=['t4_code5', 't4_code14', 'dmp_unsupported', 'pairings_code5'])
+async def test_pro_mode_reports_module_that_rejects_t4_requests(hass, failing_call, error, expected):
     flow, owner = await pro_flow(hass)
-    owner.client.read_controller_menu = Mock(side_effect=NiceResponseError(
-        f'<Error><Code>{code}</Code></Error>', layer=ProtocolLayer.NHK, code=code,
-        request_type='T4_REQUEST', unsupported=code == '5'))
+    setattr(owner.client, failing_call, Mock(side_effect=error))
     result = await flow.async_step_pro_controls({CONF_PRO_CONTROLS: True})
     assert result['type'] is FlowResultType.FORM
     assert result['errors']['base'] == expected
     assert not owner.controller_menu.enabled
+    assert not owner.config_entry.options.get(CONF_PRO_CONTROLS)
+    getattr(owner.client, failing_call).assert_called()
     assert owner.client.dmp_writes == []
     await owner.async_shutdown()
 

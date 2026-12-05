@@ -7,7 +7,7 @@ from functools import partial
 from homeassistant.config_entries import OptionsFlow
 from homeassistant.helpers import selector
 
-from .errors import NiceResponseError, NiceReadPreemptedError, NiceUnsupportedError, NiceReceiverFormatError
+from .errors import NiceResponseError, NiceReadPreemptedError, NiceUnsupportedError, NiceReceiverFormatError, ProtocolLayer
 from .protocol.nhk.access import UserRole
 from .installer_catalog import PROCEDURES, PROCEDURES_BY_KEY
 from .runtime import get_coordinator
@@ -163,7 +163,8 @@ class NiceAccessOptionsFlow(OptionsFlow):
                         raise ValueError("Controller identity or menu incomplete")
                 except Exception as error:
                     # NHK Code 5: the module rejects T4_REQUEST itself (e.g. IT4WIFI 0.4.43); retrying cannot help.
-                    unsupported = isinstance(error, NiceResponseError) and error.unsupported
+                    unsupported = (isinstance(error, NiceResponseError) and error.layer is ProtocolLayer.NHK
+                                   and error.code == "5" and error.request_type == "T4_REQUEST")
                     errors["base"] = "pro_controls_unsupported" if unsupported else "pro_controls_unavailable"
             if not errors:
                 options = dict(self._entry.options) | {CONF_PRO_CONTROLS: enabled}
