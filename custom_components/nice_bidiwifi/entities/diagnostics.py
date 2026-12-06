@@ -11,7 +11,6 @@ from ..entity import NiceCoordinatorEntity
 
 
 class DiagnosticScreenSensor(NiceCoordinatorEntity, SensorEntity):
-    _unrecorded_attributes = frozenset({"age_seconds", "last_attempt_age_seconds", "received_at"})
     _attr_entity_registry_enabled_default = False
     _attr_entity_registry_visible_default = False
     _attr_entity_category = EntityCategory.DIAGNOSTIC
@@ -42,7 +41,21 @@ class DiagnosticScreenSensor(NiceCoordinatorEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self):
-        return self.coordinator.diagnostic_runtime.view(self.definition.key)
+        # Recorder exclusions alone still emit attribute-only state_changed events.
+        # Keep the full acquisition evidence in DiagnosticRuntime.report().
+        attributes = {
+            key: value
+            for key, value in self.coordinator.diagnostic_runtime.view(
+                self.definition.key
+            ).items()
+            if key not in {
+                "age_seconds", "last_attempt_age_seconds", "received_at",
+                "field_age_seconds",
+            }
+        }
+        if attributes.get("source") in {"poll", "selective_get", "cached_status"}:
+            attributes["source"] = "dmp_get"
+        return attributes
 
 
 def diagnostic_entities(owner, entry):

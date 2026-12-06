@@ -34,7 +34,12 @@ class ModuleRoleSensor(NiceCoordinatorEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self):
-        return self.coordinator.access.diagnostics()
+        # Freshness belongs in downloaded diagnostics, not every HA state update.
+        return {
+            key: value
+            for key, value in self.coordinator.access.diagnostics().items()
+            if key not in {"received_at", "role_age_seconds"}
+        }
 
 
 def access_entities(owner, entry):

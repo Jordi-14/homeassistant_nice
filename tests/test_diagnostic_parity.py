@@ -29,6 +29,9 @@ from custom_components.nice_bidiwifi.models.events import (
     NiceEventKind,
 )
 from custom_components.nice_bidiwifi.protocol.nhk.events import parse_nhk_event_frame
+from custom_components.nice_bidiwifi.protocol.t4.automation import (
+    decode_automation_state,
+)
 from custom_components.nice_bidiwifi.protocol.t4.history import decode_history_row
 from custom_components.nice_bidiwifi.protocol.t4.info import DmpInfo, decode_dmp_info
 from custom_components.nice_bidiwifi.protocol.t4.live import (
@@ -57,6 +60,32 @@ def event(message="04 02 88 19 00 00", timestamp=True):
             xml="<Timestamp>2026-11-24T12:00:00</Timestamp>" if timestamp else "",
         )
     )[0]
+
+
+@pytest.mark.parametrize("code,meaning", [
+    ("88", "stopped_for_command_arrival"),
+    ("91", "force_limiter_intervent"),
+])
+def test_short_reported_stop_does_not_invent_a_current_obstruction(code, meaning):
+    # #75: the controller's stop event and the module's current flag differ.
+    xml = (
+        '<Devices><Device id="1"><Properties><Obstruct>false</Obstruct>'
+        '</Properties></Device></Devices>'
+    )
+    parsed = parse_nhk_event_frame(_t4_event(f"04 02 {code} 00 00 00", xml=xml))[0]
+    assert parsed.t4_change_state == meaning
+    assert parsed.obstruction is False
+    assert parsed.t4_basic_diagnostic is None
+    assert parsed.t4_advanced_diagnostic is None
+    assert parsed.t4_evidence[0]
+
+
+def test_retained_basic_obstacle_code_is_valid_with_no_advanced_code():
+    # #64: an absent advanced explanation doesn't invalidate diagnostic 3.
+    values = decode_automation_state(bytes.fromhex("01 ff 03 00"))
+    assert values["diagnostic_code"] == 3
+    assert values["reported_diagnostic"] == "obstacle_detected"
+    assert values["advanced_diagnostic_code"] == 0
 
 
 async def instance(hass):

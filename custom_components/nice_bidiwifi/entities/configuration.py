@@ -50,17 +50,6 @@ class ConfigurationEntity(NiceCoordinatorEntity):
             self.definition.key, index=self.index
         )
 
-    def _observation_attributes(self):
-        observation = self.coordinator.parameters.observation_for(
-            self.coordinator.configuration.address(self.definition, self.index)
-        )
-        if observation is None:
-            return {"observed_at": None, "source": None}
-        return {
-            "observed_at": observation.observed_at.isoformat(),
-            "source": observation.source,
-        }
-
     @property
     def available(self):
         return self.coordinator.last_update_success and self.view.state == "available"
@@ -79,7 +68,6 @@ class ConfigurationEntity(NiceCoordinatorEntity):
             "identity_basis": "unassigned_index"
             if self.index is not None
             else "controller_parameter",
-            **self._observation_attributes(),
         }
 
 
