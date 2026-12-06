@@ -17,7 +17,20 @@ certificate and hostname verification are disabled for those NHK connections.
 Local mode also relies on LAN isolation; both routes require the per-device NHK
 credentials.
 
-Latest stable release: `v0.8.0`
+Latest stable release: `v0.9.0`
+
+## Updating from 0.8.0
+
+**[Read the 0.9.0 upgrade guide](docs/release_0_9_0.md)** before updating. It
+explains the smoother position display, new optional settings and diagnostics,
+stricter permission checks, and changes that may affect dashboards or automations.
+
+Update through HACS and restart Home Assistant. Keep your existing Nice entry,
+credentials, connection mode and calibration. Existing cover and retained entity
+IDs are preserved; the old **Photocell** and **Last stop reason** entities are
+retired because their interpretation was unreliable. Review any dashboard or
+automation that used them. Upgrading does not require re-pairing, controller
+relearning or changes to force/safety settings.
 
 ## Documentation
 
@@ -53,9 +66,10 @@ Latest stable release: `v0.8.0`
   numeric position source.
 - Live position percentage while the gate moves when the controller exposes a
   real position source.
-- On position-capable controllers, display-position animation can start
-  immediately after open/close commands, then rebase to real controller
-  position updates. State-only controllers never expose a synthetic position.
+- On position-capable controllers, display animation starts after reported
+  movement and learns opening/closing speed across different parts of travel.
+  Real readings advance it, while a confirmed stop or reversal can correct it.
+  State-only controllers never expose a synthetic position.
 - Additional action buttons for partial open 1/2/3, step-step, courtesy light,
   courtesy light timer, lock, and unlock.
 - Coarse set-position support by moving in the required direction and sending
@@ -102,8 +116,9 @@ visible and you can recover the original settings.
 
 The broader diagnostic scan runs at startup and then at most every 5 minutes
 while the gate is idle. Core cover state still uses the normal status path every
-refresh. The integration does not write controller configuration registers
-unless one of the BusT4 configuration entities is changed manually.
+refresh. Normal refresh does not write controller configuration registers.
+Changing a configuration entity can write to the controller, including when
+the change is requested by an HA automation.
 
 See [Entity Reference](entity_reference.md) for the full entity list, visibility
 defaults, and safety notes.

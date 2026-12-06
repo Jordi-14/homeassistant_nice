@@ -147,7 +147,7 @@ def documents() -> dict[str, str]:
         "",
         "The captured boolean INFO `01 00 01 41 02 00 01` is recognized as scalar off/on options. Structured diagnostic lists are still blocked by the scalar setter.",
         "",
-        "Additional configuration sensors are disabled by default. Enabling one requests its reviewed INFO and scalar GET, without a broad speculative scan. Reads wait while moving/calibrating, run below status and user controls, and refresh in small batches. Metadata distinguishes missing, unsupported, undecoded and available values. Sensor attributes retain the raw value, source, observation time and unresolved reason.",
+        "Additional configuration sensors are disabled by default. Enabling one requests its reviewed INFO and scalar GET, without a broad speculative scan. Reads wait while moving/calibrating, run below status and user controls, and refresh in small batches. Metadata distinguishes missing, unsupported, undecoded and available values. Sensor attributes retain raw values and unresolved reasons; observation times and original read sources remain in downloaded diagnostics rather than entity history.",
         "",
         "Indexed replies use exact target/index echoes and separate element entities. A generic element index is never labelled M1/M2 or converted to a combined gate percentage. Indexed writes stay blocked until the identity and write layout are verified. Arrays larger than the bounded element limit are not scanned.",
         "",
