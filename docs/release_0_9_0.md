@@ -13,8 +13,9 @@ new runtime fix to compare in this stable release.
 
 1. Make a normal Home Assistant backup. If you have edited the integration files,
    save those edits separately before HACS replaces them.
-2. Update **Nice** to **0.9.0** in HACS, then **restart Home Assistant**. Downloading
-   the files alone does not replace code already loaded by HA.
+2. Update **Nice** to **0.9.0** through your existing HACS or Marketplace update
+   screen, then **restart Home Assistant**. Downloading the files alone does not
+   replace code already loaded by HA.
 3. Keep your existing Nice entry, credentials, connection mode and calibration.
    Do not delete/re-add the integration or request new pairing as an upgrade step.
 4. Check ordinary open/stop/close operation when you would normally use the gate,

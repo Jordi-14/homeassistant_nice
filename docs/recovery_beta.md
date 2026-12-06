@@ -1,7 +1,8 @@
 # Recovery and diagnostic evidence: v0.9.0b28
 
-This corrective beta follows rc3. Explicitly select **v0.9.0b28** in HACS and
-restart Home Assistant; an RC can sort above a b-version in version selectors.
+These recovery changes shipped in b28 and are included in stable **0.9.0** and
+the retained **0.9.0rc5** test release. B28 is a historical reference and is no
+longer offered for installation. See the [0.9.0 upgrade guide](release_0_9_0.md).
 Controller settings, paired access and calibration do not need to be changed.
 
 ## Connection cleanup
