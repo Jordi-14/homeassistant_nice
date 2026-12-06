@@ -45,6 +45,10 @@ Firmware updates, factory resets, force-map learning and remote enrollment are
 not unlocked by this release. Position animation is an estimate, not a physical
 safety sensor. Keep the manufacturer app or original remote available.
 
+## Support
+
+If Nice is useful to you, you can [support its development on GitHub Sponsors](https://github.com/sponsors/Jordi-14). Thanks for helping keep the project going!
+
 ## Help and documentation
 
 [Setup](https://github.com/Jordi-14/homeassistant_nice/blob/v0.9.0/docs/setup.md)

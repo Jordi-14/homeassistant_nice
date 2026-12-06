@@ -201,18 +201,18 @@ allow Home Assistant to initiate TCP 443 connections to the BiDi-WiFi.
 
 ## Installation
 
-### HACS
+### Marketplace / HACS
 
-Nice is included in the HACS default repository list. Open HACS, search for
-**Nice** under integrations, and select **Download**. No custom repository URL
-is required.
+Home Assistant 2026.11 and later include the **Marketplace** under **Settings > Marketplace**. It replaces HACS and carries over existing installations automatically. On older supported Home Assistant versions, continue using HACS. See the [Marketplace documentation](https://www.home-assistant.io/integrations/marketplace/).
 
-Restart Home Assistant after the download, then add **Nice** from
-**Settings -> Devices & services**.
+Nice is included in the shared catalog. On HA 2026.11+, open
+**Settings > Marketplace**, search for **Nice** and select **Install**.
+On older supported HA versions, open **HACS > Integrations**, search for
+**Nice** and select **Download**. No custom repository is needed.
 
-HACS installs stable releases by default. Prereleases are available only for
-deliberate testing after prerelease updates are enabled. See
-[Beta Testing](docs/beta_testing.md) before installing one.
+Restart Home Assistant, then add **Nice** from **Settings > Devices & services**.
+Stable releases are offered by default. See [Beta Testing](docs/beta_testing.md)
+before enabling prerelease updates.
 
 ### Manual
 
@@ -283,6 +283,11 @@ for prerequisites, interrupted setup recovery and explicit Wi-Fi/ownership gaps.
 5. Select the discovered **Nice** card, or add **Nice** manually from
    **Settings -> Devices & services**.
 6. Close MyNice/MyNice Pro before submitting the config flow.
+
+For the full set of controller actions, use a MyNice account with administrator
+access to the gate when obtaining credentials. A limited account may allow basic
+control while leaving actions such as Partial Open unavailable. See the
+[account permissions note](docs/setup.md#mynice-account-permissions).
 
 The recommended mode uses the LAN while it is healthy, fails over to the Nice
 relay after bounded connection failures, and returns only after repeated
