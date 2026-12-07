@@ -119,7 +119,7 @@ from .models.commands import (
 )
 from .models.config import NiceEntryConfig
 from .protocol.t4.info import decode_version_entry
-from .protocol.t4.settings import SETTINGS, SETTINGS_BY_REGISTER, DmpSetting
+from .protocol.t4.settings import SETTINGS, SETTINGS_BY_REGISTER, TYPED_SETTINGS_BY_REGISTER, DmpSetting
 from .protocol.t4.motors import MAX_MOTOR_ELEMENTS, MOTOR_SETTINGS
 from .protocol.t4.status import STATUS_FIELD_REGISTERS
 from .protocol.t4.actions import T4_ACTION_BY_KEY
@@ -409,7 +409,7 @@ class NiceBidiDataUpdateCoordinator(
         targets = [
             (self.setting_info, setting.key, setting.group, setting.parameter)
             for setting in SETTINGS.values()
-            if not setting.requires_menu_permission or self.controller_menu.enabled
+            if not setting.requires_menu_permission
         ] + [
             (self.register_info, f"{group:02X}/{parameter:02X}", group, parameter)
             for group, parameter in SCALED_REGISTERS + DIAGNOSTIC_INFO_REGISTERS
@@ -443,7 +443,7 @@ class NiceBidiDataUpdateCoordinator(
                 return
             except Exception as err:  # noqa: BLE001 - optional identity
                 _LOGGER.debug("Nice 04/03 configuration not available: %r", err)
-        loaded = len(self.setting_info) + len(self.register_info)
+        loaded = sum(key in store for store, key, _group, _parameter in targets)
         _LOGGER.debug("Nice INFO read for %d of %d registers", loaded, len(targets))
         self._setting_info_attempts += 1
         if (loaded < len(targets) or self.controller_configuration is None) and self._setting_info_attempts < SETTING_INFO_ATTEMPTS:
@@ -863,9 +863,14 @@ class NiceBidiDataUpdateCoordinator(
         value: int,
         *,
         size: int = 1,
+        expected_info=None,
+        expected_ratio=None,
+        setting_override=None,
     ) -> None:
         """Write a BusT4/DMP register and refresh extended status."""
-        setting = SETTINGS_BY_REGISTER.get((group, parameter))
+        setting = setting_override or SETTINGS_BY_REGISTER.get((group, parameter))
+        if setting_override is not None and TYPED_SETTINGS_BY_REGISTER.get((group, parameter)) != setting_override:
+            raise HomeAssistantError("Unknown typed parameter definition")
         if setting is None:
             raise HomeAssistantError("Nice DMP write is not in the reviewed parameter catalog")
         block_reason = dmp_write_block_reason(self.device_info, group, parameter)
@@ -880,6 +885,10 @@ class NiceBidiDataUpdateCoordinator(
                 await self.controller_menu.async_prepare_write(setting)
             except NiceBidiError as error:
                 raise HomeAssistantError(str(error)) from error
+        info = self.parameters.metadata(setting)
+        if info and info.function_type == 11:
+            await self.configuration.async_refresh_ratio(force=True)
+        self._require_parameter_context(setting, expected_info, expected_ratio)
         if reason := self.setting_write_block_reason(setting):
             raise HomeAssistantError(f"Nice setting {setting.key} cannot be written: {reason}")
         try:
@@ -915,9 +924,9 @@ class NiceBidiDataUpdateCoordinator(
         await self.calibration_controller._async_cancel_calibration(
             reason=f"config_write:{group:02X}/{parameter:02X}"
         )
-        await self._async_write_dmp_register(group, parameter, value, size=size)
+        await self._async_write_dmp_register(group, parameter, value, size=size, expected_info=expected_info, expected_ratio=expected_ratio, setting_override=setting_override)
 
-    async def async_write_indexed_setting(self, setting: DmpSetting, value: int, index: int, *, expected_info=None) -> None:
+    async def async_write_indexed_setting(self, setting: DmpSetting, value: int, index: int, *, expected_info=None, expected_ratio=None) -> None:
         """Change one app-identified motor element; read back the complete vector."""
         if MOTOR_SETTINGS.get((setting.group, setting.parameter)) != setting:
             raise HomeAssistantError("Motor setting is not in the reviewed catalog")
@@ -929,6 +938,10 @@ class NiceBidiDataUpdateCoordinator(
             try:
                 await self.controller_menu.async_prepare_write(setting)
                 await self.access.async_prepare_admin()
+                info = self.parameters.metadata(setting)
+                if info and info.function_type == 11:
+                    await self.configuration.async_refresh_ratio(force=True)
+                self._require_parameter_context(setting, expected_info, expected_ratio)
                 prepared = self._prepare_indexed_parameter_write(setting, value, index)
                 if expected_info is not None and prepared.metadata != expected_info:
                     raise NiceParameterError("Motor metadata changed; refresh the control before writing")
@@ -949,7 +962,7 @@ class NiceBidiDataUpdateCoordinator(
                         raise NiceParameterError("Motor metadata changed before writing")
                 await self.position_controller._async_cancel_position_target()
                 await self._async_write_dmp_register(setting.group, setting.parameter, value,
-                                                   index=index, indexed_baseline=baseline, indexed_generation=generation)
+                                                   index=index, indexed_baseline=baseline, indexed_generation=generation, expected_info=expected_info, expected_ratio=expected_ratio)
             except NiceBidiError as error:
                 raise HomeAssistantError(str(error)) from error
 
@@ -965,9 +978,10 @@ class NiceBidiDataUpdateCoordinator(
         self,
         setting: DmpSetting,
         value: int,
+        *, expected_info=None, expected_ratio=None,
     ) -> None:
         """Write one reviewed semantic DMP setting."""
-        if SETTINGS_BY_REGISTER.get((setting.group, setting.parameter)) != setting:
+        if setting not in (SETTINGS_BY_REGISTER.get((setting.group, setting.parameter)), TYPED_SETTINGS_BY_REGISTER.get((setting.group, setting.parameter))):
             raise HomeAssistantError("Nice setting is not in the reviewed parameter catalog")
         if reason := self.setting_write_block_reason(setting):
             raise HomeAssistantError(f"Nice setting {setting.key} cannot be written: {reason}")
@@ -976,7 +990,17 @@ class NiceBidiDataUpdateCoordinator(
             setting.parameter,
             value,
             size=setting.size,
+            **({"setting_override": setting} if SETTINGS_BY_REGISTER.get((setting.group, setting.parameter)) != setting else {}),
+            **({"expected_info": expected_info, "expected_ratio": expected_ratio} if expected_info is not None else {}),
         )
+
+    def _require_parameter_context(self, setting, expected_info, expected_ratio):
+        if setting.local_only and self.active_connection_route != "local":
+            raise HomeAssistantError("The app restricts this parameter to a local connection")
+        if expected_info is not None and self.parameters.metadata(setting) != expected_info:
+            raise HomeAssistantError("Controller metadata changed; refresh the control before writing")
+        if expected_ratio is not None and self.configuration.position_ratio() != expected_ratio:
+            raise HomeAssistantError("Controller transformation ratio changed; refresh the control before writing")
 
     def setting_write_block_reason(
         self,
@@ -1148,11 +1172,17 @@ class NiceBidiDataUpdateCoordinator(
         index: int | None = None,
         indexed_baseline: dict[int, int] | None = None,
         indexed_generation: int | None = None,
+        expected_info=None,
+        expected_ratio=None,
+        setting_override=None,
     ) -> None:
         """Validate a reviewed parameter, write once and verify only that value."""
-        setting = (MOTOR_SETTINGS if index is not None else SETTINGS_BY_REGISTER).get((group, parameter))
+        setting = setting_override or (MOTOR_SETTINGS if index is not None else SETTINGS_BY_REGISTER).get((group, parameter))
+        if setting_override is not None and TYPED_SETTINGS_BY_REGISTER.get((group, parameter)) != setting_override:
+            raise HomeAssistantError("Unknown typed parameter definition")
         if setting is None:
             raise HomeAssistantError("Nice DMP write is not in the reviewed parameter catalog")
+        self._require_parameter_context(setting, expected_info, expected_ratio)
         try:
             prepared = (self._prepare_indexed_parameter_write(setting, value, index)
                         if index is not None else self._prepare_parameter_write(setting, value))
@@ -1178,6 +1208,7 @@ class NiceBidiDataUpdateCoordinator(
             ) + ((("index", index),) if index is not None else ()),
         )
         def before_dispatch():
+            self._require_parameter_context(setting, expected_info, expected_ratio)
             if index is not None and (indexed_generation is None or indexed_generation != self.observations.generation):
                 raise NiceParameterError("Motor baseline belongs to an obsolete session")
             self.lifecycle.require_idle_at_dispatch()

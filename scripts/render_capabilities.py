@@ -34,6 +34,7 @@ from custom_components.nice_bidiwifi.parity import (  # noqa: E402
 )
 from custom_components.nice_bidiwifi.protocol.t4.settings import (  # noqa: E402
     ADDITIONAL_SETTINGS,
+    APP_SETTINGS,
 )
 
 
@@ -152,6 +153,10 @@ def documents() -> dict[str, str]:
         "Indexed replies use exact target/index echoes and separate element entities. The app's 25 bound motor settings use its explicit M(index + 1) naming and one-byte indexed SET codec, with controller INFO ranges/scales, fresh Pro-menu permission, administrator and stationary guards. The complete vector is read before a write; target and peer values are read back afterward, with no replay or corrective write. Other indexed parameters remain generic read-only elements; wider-index SETs and arrays larger than 16 are not enabled. Per-motor coordinates do not become a combined gate percentage. See [indexed motor beta](indexed_motor_parameters.md).",
         "",
         f"{len(ADDITIONAL_SETTINGS)} additional scalar/enum settings use the reviewed controller bindings, complete INFO and fresh menu evidence. Explicit Pro controls mode selects the installer columns, following the reviewed Pro app path. Fresh module-admin access, stationary/calibration guards, target/session identity, exact ranges/options, one-send and readback checks remain mandatory. Device rejection is never overridden. Additional controls are enabled and visible when their metadata and menu support are verified; no controller value is changed simply by enabling the mode.",
+        "",
+        f"The parameter-parity beta adds {len(APP_SETTINGS)} ordinary Pro-menu scalar definitions from the audited candidate set. They use controller INFO bounds and types, not a byte-sized default range. A shared native-derived interpreter handles 17 function-code mappings and 40 display-format mappings, numeric/signed values, units, text reads, bit/hex representations, key/index/string option lists and virtual-position ratios. Procedure, secret and unverified structured formats do not become generic writable fields. Pro aliases for existing raw settings use the same INFO-driven interpretation; legacy raw entity identities and integer APIs remain compatibility adapters. See [parameter parity beta](controller_parameter_parity.md).",
+        "",
+        "App-identified current-position vectors have separate read-only M1...Mn sensors. Enabled telemetry uses best-effort one-second moving reads and five-second idle reads, with preemption, session fences, polling preferences, device-health and installer-ownership guards. Unsupported element reads are not repeated. These coordinates never become an averaged overall cover position. Other parameter reads remain on the stationary small-batch refresh path.",
         "",
         "## Pro controls and authorization",
         "",

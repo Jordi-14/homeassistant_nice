@@ -11,8 +11,9 @@ from homeassistant.exceptions import HomeAssistantError
 from ..configuration import MAX_INDEXED_ELEMENTS
 from ..controller_catalog import PARAMETERS, parameter_for_setting
 from ..entity import NiceCoordinatorEntity
-from ..protocol.t4.settings import SETTINGS, ADDITIONAL_SETTINGS
+from ..protocol.t4.settings import SETTINGS, ADDITIONAL_SETTINGS, APP_SETTINGS, TYPED_SETTINGS_BY_REGISTER
 from ..protocol.t4.motors import motor_name
+from ..protocol.t4.values import ParameterCodec
 
 
 class ConfigurationEntity(NiceCoordinatorEntity):
@@ -26,7 +27,7 @@ class ConfigurationEntity(NiceCoordinatorEntity):
         title = definition.title
         if index is not None:
             suffix += f"_element_{index}"
-            title += f" {motor_name(index)}" if definition.motor_setting else f" element {index}"
+            title += f" {motor_name(index)}" if definition.motor_identity else f" element {index}"
         super().__init__(
             coordinator,
             entry,
@@ -38,7 +39,12 @@ class ConfigurationEntity(NiceCoordinatorEntity):
         self.definition = definition
         self.index = index
         self._parameter_title = title
-        if domain in {"number", "select"} and self.setting is not None and self.setting.requires_menu_permission:
+        if definition.symbol == "CTRL_POSITION_CURRENT" and index is not None and coordinator.controller_menu.enabled:
+            self._attr_entity_registry_enabled_default = True
+            self._attr_entity_registry_visible_default = True
+        if domain in {"number", "select"} and self.setting is not None and self.setting.requires_menu_permission and (
+            index is not None or definition.setting is not None and definition.setting.requires_menu_permission
+        ):
             self._attr_entity_registry_enabled_default = True
             self._attr_entity_registry_visible_default = True
 
@@ -48,7 +54,7 @@ class ConfigurationEntity(NiceCoordinatorEntity):
 
     @property
     def setting(self):
-        return self.definition.motor_setting if self.index is not None else self.definition.setting
+        return self.definition.motor_setting if self.index is not None else self.definition.typed_setting if self.coordinator.controller_menu.enabled else self.definition.setting
 
     @property
     def view(self):
@@ -71,10 +77,13 @@ class ConfigurationEntity(NiceCoordinatorEntity):
             "raw_value": view.raw_value,
             "writable": view.writable,
             "element_index": self.index,
-            "identity_basis": "MyNice_Pro_motor_index_plus_one" if self.index is not None and self.definition.motor_setting else "unassigned_index"
+            "identity_basis": "MyNice_Pro_motor_index_plus_one" if self.index is not None and self.definition.motor_identity else "unassigned_index"
             if self.index is not None
             else "controller_parameter",
-            **({"motor": motor_name(self.index)} if self.index is not None and self.definition.motor_setting else {}),
+            **({"motor": motor_name(self.index)} if self.index is not None and self.definition.motor_identity else {}),
+            "value_format": ParameterCodec(info).format_name if (info := self.coordinator.parameters.info_for(self.coordinator.configuration.address(self.definition))) else None,
+            **({"formatted_value": hex(view.raw_value) if info.display_format == 9 else f"0b{view.raw_value:0{info.size * 8}b}"}
+               if info and info.display_format in {1, 9} and isinstance(view.raw_value, int) else {}),
         }
 
 
@@ -222,8 +231,8 @@ def configuration_controls(coordinator, entry, kind):
         entities = [ConfigurationNumber(coordinator, entry, parameter_for_setting(setting.key))
                     for setting in SETTINGS.values() if not setting.requires_menu_permission
                     and setting.kind != "boolean" and setting.key not in {"photo_close_mode", "always_close_mode"}]
-    for setting in ADDITIONAL_SETTINGS:
-        definition = parameter_for_setting(setting.key)
+    for setting in (*ADDITIONAL_SETTINGS, *APP_SETTINGS, *(TYPED_SETTINGS_BY_REGISTER.values() if coordinator.controller_menu.enabled else ())):
+        definition = next(row for row in PARAMETERS if row.binding == (setting.group, setting.parameter))
         view = coordinator.configuration.view(definition.key)
         if not view.writable:
             continue
@@ -246,7 +255,7 @@ def configuration_controls(coordinator, entry, kind):
                     entities.append(ConfigurationSelect(coordinator, entry, definition, index=index))
                 elif kind == "number" and not view.options:
                     entities.append(ConfigurationNumber(coordinator, entry, definition, index=index))
-    return entities
+    return list({entity.unique_id: entity for entity in entities}.values())
 
 
 def setup_configuration_controls(coordinator, entry, kind, async_add_entities):

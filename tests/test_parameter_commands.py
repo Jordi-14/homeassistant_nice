@@ -213,7 +213,7 @@ async def test_backend_uses_info_width_byte_order_and_constraints(hass) -> None:
     coordinator.data = make_status(state="closed")
     client = coordinator.client = FakeClient()
     coordinator.setting_info["opening_force"] = decode_dmp_info(
-        bytes.fromhex("82000a01000064000200")
+        bytes.fromhex("82000a01000000640002")
     )
     with pytest.raises(HomeAssistantError, match="step"):
         await coordinator._async_write_dmp_register(4, 0x4A, 41)

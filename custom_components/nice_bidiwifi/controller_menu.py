@@ -296,6 +296,13 @@ class ControllerMenu:
                 "Controller menu does not advertise this write for the selected Pro profile"
             )
 
+    def require_read(self, binding):
+        if not self.enabled or not self.valid() or self.profile is MenuRole.UNKNOWN or self.snapshot is None:
+            raise NiceParameterError("Fresh Pro menu context is required")
+        row = next((r for r in self.snapshot.records if r.binding == binding), None)
+        if row is None or row.is_group or not getattr(row, f"{self.profile}_get"):
+            raise NiceParameterError("Controller menu does not advertise this read")
+
     async def async_prepare_write(self, setting):
         if not self.enabled:
             raise NiceParameterError(

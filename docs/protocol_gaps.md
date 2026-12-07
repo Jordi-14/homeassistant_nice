@@ -256,9 +256,9 @@ Indexed source dependencies: 0. Full references are in the source inventory.
 
 Controller value format or operation is not verified.
 
-Missing: A symbol/register alone does not establish its type, scale, unit or procedure semantics.
+Missing: The native-derived parameter interpreter implements known function/format translation, numeric/signed/text reads, units, options and virtual ratios. A symbol alone still does not establish an unrecognized structure or an executable procedure.
 
-To unblock: Verify dynamic INFO and matching value fixtures, then add a scoped decoder and reviewed binding.
+To unblock: Extend the typed codec only with a verified native/consumer contract and fixtures. Retain read-only/blocked treatment for secrets, procedures and unknown structures.
 
 Indexed source dependencies: 0. Full references are in the source inventory.
 
@@ -296,7 +296,7 @@ Indexed source dependencies: 0. Full references are in the source inventory.
 
 Remaining native/model contracts need individual validation.
 
-Missing: The complete Pro 2.18 base and both arm64 splits have verified matching v2/v3 signer certificates, and the native bytes match. Audited read-only contracts are implemented; additional native procedures still require individual layout and model-specific hardware validation.
+Missing: The complete Pro 2.18 base and both arm64 splits have verified matching v2/v3 signer certificates, and the native bytes match. Audited metadata interpretation, receiver telemetry and indexed parameter encoding are implemented. Additional procedures still need their complete operation/recovery contracts.
 
 To unblock: Extend the fingerprinted native audit and add sanitized request/reply and model-specific fixtures before enabling additional bindings.
 

@@ -166,7 +166,9 @@ async def test_configuration_retry_keeps_loaded_setting_and_time_metadata(hass: 
 
     await instance._async_load_setting_info()
 
-    assert len(instance.setting_info) == len(coordinator_module.SETTINGS)
+    expected_legacy = {s.key for s in coordinator_module.SETTINGS.values() if not s.requires_menu_permission}
+    expected_scaled = {coordinator_module.SETTINGS_BY_REGISTER[binding].key for binding in coordinator_module.SCALED_REGISTERS if binding in coordinator_module.SETTINGS_BY_REGISTER}
+    assert set(instance.setting_info) == expected_legacy | expected_scaled
     assert instance.register_info == {
         "04/5A": scaled, "04/5C": scaled, "04/91": scaled, "04/D1": diagnostic, "04/D2": diagnostic
     }

@@ -19,8 +19,9 @@ from .models.device import NiceDeviceInfo
 from .models.profiles import normalized_device_identity
 from .protocol.t4.menu import MenuPermission
 from .protocol.t4.info import DmpInfo, scaled_value
-from .protocol.t4.settings import SETTINGS_BY_REGISTER, DmpSetting
+from .protocol.t4.settings import SETTINGS_BY_REGISTER, TYPED_SETTINGS_BY_REGISTER, DmpSetting
 from .protocol.t4.motors import MAX_MOTOR_ELEMENTS, MOTOR_SETTINGS
+from .protocol.t4.values import ParameterCodec
 from .write_policy import dmp_write_block_reason
 
 
@@ -59,8 +60,8 @@ class ParameterAddress:
 @dataclass(frozen=True, slots=True)
 class ParameterObservation:
     raw: bytes | None
-    raw_value: int | None
-    value: int | float | None
+    raw_value: int | str | None
+    value: int | float | str | None
     source: str
     observed_at: datetime
     monotonic: float
@@ -85,7 +86,7 @@ class ParameterRecord:
 @dataclass(frozen=True, slots=True)
 class PreparedParameterWrite:
     setting: DmpSetting
-    value: int
+    value: int | str
     payload: bytes
     byte_order: str = "big"
     address: ParameterAddress | None = None
@@ -101,6 +102,7 @@ class ParameterRepository:
         self._menu_permissions: dict[ParameterAddress, MenuPermission] = {}
         self._menu_generation = 0
         self._lock = RLock()
+        self._position_ratio = None
         # Stable compatibility views while the HA adapters are migrated.
         self.setting_info: dict[str, DmpInfo] = {}
         self.register_info: dict[str, DmpInfo] = {}
@@ -223,7 +225,7 @@ class ParameterRepository:
                 setting
                 and (address.address, address.endpoint) == (0, 3)
                 and setting.kind == "boolean"
-                and value is not None
+                and isinstance(value, (int, bool))
             ):
                 value = bool(value)
             observation = ParameterObservation(
@@ -236,10 +238,12 @@ class ParameterRepository:
 
     @staticmethod
     def _decode(address: ParameterAddress, raw: bytes | None, info: DmpInfo | None):
-        if not raw or all(b == 0xFF for b in raw):
+        if not raw:
             return None, None
         data = raw
         if info is None:
+            if all(b == 0xFF for b in raw):
+                return None, None
             setting = SETTINGS_BY_REGISTER.get((address.group, address.parameter))
             if (
                 setting is None
@@ -254,18 +258,13 @@ class ParameterRepository:
                     address.index is None
                     or info.array_size is None
                     or address.index >= info.array_size
-                    or len(data) != info.size + info.index_size
+                    or len(data) <= info.index_size
                 ):
                     return None, None
                 if int.from_bytes(data[: info.index_size], "big") != address.index:
                     return None, None
                 data = data[info.index_size :]
-            if (
-                info.data_format not in {0x00, 0x25}
-                or info.values is not None and info.scalar_options is None
-                or len(data) != info.size
-            ):
-                return None, None
+            return ParameterCodec(info).decode(data)
         value = int.from_bytes(data, info.byte_order if info else "big")
         return value, scaled_value(value, info) if info else value
 
@@ -311,17 +310,9 @@ class ParameterRepository:
         if info is not None:
             if info.indexed:
                 return "indexed setting: scalar writes are not supported"
-            if (
-                not 1 <= info.size <= 8
-                or info.data_format not in {0x00, 0x25}
-                or info.byte_order not in {"big", "little"}
-                or not info.flags & 0x40 and info.flags & 0x30 == 0x30
-                or info.flags & 0x40
-                and not info.flags & 0x20 and info.scalar_options is None
-                or info.flags & 0x60 == 0x60
-                and not info.scalar_options
-            ):
-                return "unverified scalar value format"
+            reason = ParameterCodec(info, transformation_ratio=self.position_ratio()).write_reason
+            if reason:
+                return "unverified scalar value format: " + reason
             if not info.flags & 0x40 and any(
                 x is None for x in (info.minimum, info.maximum, info.step)
             ):
@@ -357,9 +348,15 @@ class ParameterRepository:
         if dynamic_max is not None:
             high = min(high, dynamic_max)
         info = self.metadata(setting)
+        if setting.metadata_driven and info:
+            options = info.scalar_options or ()
+            if options and all(isinstance(v, int) for v in options):
+                return min(options), max(options)
+            if info.minimum is not None and info.maximum is not None:
+                return info.minimum, info.maximum
         if info:
             values = info.scalar_options or ()
-            if values:
+            if values and all(isinstance(v, int) for v in values):
                 low, high = max(low, min(values)), min(high, max(values))
             else:
                 if info.minimum is not None:
@@ -372,6 +369,19 @@ class ParameterRepository:
             )
         return low, high
 
+    def position_ratio(self):
+        if self._position_ratio is not None:
+            return self._position_ratio
+        observation = self.observation_for(self.address(4, 0x10))
+        value = observation.raw_value if observation else None
+        return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else self._position_ratio
+
+    def record_position_ratio(self, raw):
+        self._position_ratio = (int.from_bytes(raw, "big") if raw and 1 <= len(raw) <= 4 and not all(x == 255 for x in raw) else None)
+        if self._position_ratio == 0:
+            self._position_ratio = None
+        return self._position_ratio
+
     def prepare_write(
         self,
         setting: DmpSetting,
@@ -380,10 +390,15 @@ class ParameterRepository:
         device=None,
         dynamic_max: int | None = None,
     ) -> PreparedParameterWrite:
-        if SETTINGS_BY_REGISTER.get((setting.group, setting.parameter)) != setting:
+        if setting not in (SETTINGS_BY_REGISTER.get((setting.group, setting.parameter)), TYPED_SETTINGS_BY_REGISTER.get((setting.group, setting.parameter))):
             raise NiceParameterError("setting is not in the reviewed catalog")
         if reason := self.block_reason(setting, device):
             raise NiceParameterError(reason)
+        info = self.metadata(setting)
+        codec = ParameterCodec(info, transformation_ratio=self.position_ratio()) if info else None
+        if isinstance(value, str) and setting.requires_menu_permission and codec and codec.kind == "choice":
+            return PreparedParameterWrite(setting, value, codec.encode(value), info.byte_order,
+                self.address(setting.group, setting.parameter), info)
         if not isinstance(value, int) or isinstance(value, bool):
             raise NiceParameterError("setting value must be an integer")
         low, high = self.limits(setting, dynamic_max=dynamic_max)
@@ -403,7 +418,7 @@ class ParameterRepository:
                 )
         size, order = (info.size, info.byte_order) if info else (setting.size, "big")
         try:
-            payload = value.to_bytes(size, order)
+            payload = codec.encode(value) if codec and codec.kind == "choice" else value.to_bytes(size, order, signed=bool(info and info.signed))
         except OverflowError as err:
             raise NiceParameterError(
                 f"value does not fit the controller's {size}-byte format"
@@ -414,28 +429,27 @@ class ParameterRepository:
             payload,
             order,
             self.address(setting.group, setting.parameter),
+            info if setting.requires_menu_permission else None,
         )
 
     def prepare_native_write(
         self, setting: DmpSetting, value: int | float, *, index=None, **kwargs
     ) -> PreparedParameterWrite:
         """Convert engineering units exactly; existing HA numbers retain their raw API."""
-        try:
-            raw = Fraction(str(value))
-        except (ValueError, ZeroDivisionError) as err:
-            raise NiceParameterError("value must be finite") from err
         info = self.metadata(setting)
-        if info and not info.flags & 0x40 and info.flags & 0x30:
-            if not info.scale:
-                raise NiceParameterError("scaling metadata is incomplete")
-            raw = raw * info.scale if info.flags & 0x10 else raw / info.scale
-        if raw.denominator != 1:
-            raise NiceParameterError(
-                "value cannot be represented exactly by the controller"
-            )
+        if info:
+            raw = ParameterCodec(info, transformation_ratio=self.position_ratio()).to_raw(value)
+        else:
+            try:
+                fraction = Fraction(str(value))
+            except (ValueError, ZeroDivisionError) as error:
+                raise NiceParameterError("value must be finite") from error
+            if fraction.denominator != 1:
+                raise NiceParameterError("value cannot be represented exactly by the controller")
+            raw = int(fraction)
         if index is not None:
-            return self.prepare_indexed_write(setting, int(raw), index)
-        return self.prepare_write(setting, int(raw), **kwargs)
+            return self.prepare_indexed_write(setting, raw, index)
+        return self.prepare_write(setting, raw, **kwargs)
 
     def prepare_indexed_write(self, setting: DmpSetting, value: int, index: int) -> PreparedParameterWrite:
         """Prepare only app-identified motor parameters with complete fresh evidence."""
@@ -455,40 +469,22 @@ class ParameterRepository:
                 or permission.can_set() is not True):
             raise NiceParameterError("Fresh controller menu permission is required for this motor setting")
         # Indexed elements use controller INFO, not the legacy scalar fallback limits.
-        if (not 1 <= info.size <= 8 or info.data_format not in {0, 0x25}
-                or info.byte_order not in {"big", "little"}
-                or info.values is not None and info.scalar_options is None
-                or not info.flags & 0x40 and info.flags & 0x30 == 0x30
-                or not info.flags & 0x40 and info.flags & 0x30 and not info.scale
-                or info.flags & 0x60 == 0x60 and not info.scalar_options):
-            raise NiceParameterError("Motor value format is not verified")
-        self.validate_motor_value(info, value)
+        codec = ParameterCodec(info, transformation_ratio=self.position_ratio())
+        codec.validate(value)
         address = self.address(setting.group, setting.parameter, index=index)
         if self.support_for(base, "info") is not SupportState.SUPPORTED:
             raise NiceParameterError("Motor metadata is not currently supported")
         if self.support_for(address, "set") is SupportState.UNSUPPORTED:
             raise NiceParameterError("Controller rejected SET for this motor element")
         try:
-            payload = value.to_bytes(info.size, info.byte_order)
+            payload = codec.encode(value)
         except OverflowError as error:
             raise NiceParameterError("Motor value does not fit its INFO width") from error
         return PreparedParameterWrite(setting, value, payload, info.byte_order, address, info)
 
-    @staticmethod
-    def validate_motor_value(info: DmpInfo, value: int) -> None:
+    def validate_motor_value(self, info: DmpInfo, value: int) -> None:
         """Reject sentinel/out-of-range peer readings before changing a vector."""
-        if not isinstance(value, int) or isinstance(value, bool):
-            raise NiceParameterError("Motor value must be an integer")
-        if info.scalar_options:
-            valid = value in info.scalar_options
-        else:
-            if (info.minimum is None or info.maximum is None
-                    or info.step is None or info.step <= 0):
-                raise NiceParameterError("Motor INFO constraints are incomplete")
-            valid = (info.minimum <= value <= info.maximum
-                     and (value - info.minimum) % info.step == 0)
-        if not valid:
-            raise NiceParameterError("Motor value is outside the controller's range, step or options")
+        ParameterCodec(info, transformation_ratio=self.position_ratio()).validate(value)
 
     def diagnostics(self) -> dict:
         with self._lock:
@@ -506,15 +502,20 @@ class ParameterRepository:
                 if info:
                     info.pop("raw", None)
                     info["signed"] = record.metadata.signed
+                    info["function_type"] = record.metadata.function_type
+                    info["display_format"] = record.metadata.display_format
+                sensitive = record.metadata is not None and ParameterCodec(record.metadata).kind == "secret"
+                if sensitive:
+                    info = {k: v for k, v in info.items() if k in {"size", "data_format", "function", "flags", "byte_order", "function_type", "display_format"}}
                 result[address.key] = {
                     "metadata": info,
-                    "raw_info": record.raw_info.hex(" ") if record.raw_info else None,
+                    "raw_info": record.raw_info.hex(" ") if record.raw_info and not sensitive else None,
                     "support": {k: v.value for k, v in record.support.items()},
                     "raw": observation.raw.hex(" ")
-                    if observation and observation.raw
+                    if observation and observation.raw and not sensitive
                     else None,
-                    "value": observation.value if observation else None,
-                    "raw_value": observation.raw_value if observation else None,
+                    "value": observation.value if observation and not sensitive else None,
+                    "raw_value": observation.raw_value if observation and not sensitive else None,
                     "source": observation.source if observation else None,
                     "observed_at": observation.observed_at.isoformat()
                     if observation

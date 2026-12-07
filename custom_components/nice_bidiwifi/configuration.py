@@ -17,9 +17,10 @@ from homeassistant.exceptions import HomeAssistantError
 from .controller_catalog import ENUM_FUNCTIONS, PARAMETERS_BY_KEY, ControllerParameter
 from .errors import NiceBidiError, NiceParameterError, NiceReadPreemptedError
 from .parameters import ParameterAddress, SupportState
-from .protocol.t4.info import DmpInfo, scaled_value
-from .protocol.t4.settings import ADDITIONAL_SETTINGS
+from .protocol.t4.info import DmpInfo
+from .protocol.t4.settings import ADDITIONAL_SETTINGS, APP_SETTINGS, TYPED_SETTINGS_BY_REGISTER
 from .protocol.t4.motors import MOTOR_SETTINGS, motor_name
+from .protocol.t4.values import ParameterCodec
 
 MAX_INDEXED_ELEMENTS = 16
 CONFIGURATION_REFRESH_SECONDS = 300
@@ -43,26 +44,11 @@ class ConfigurationView:
 
 
 def scalar_info_valid(info: DmpInfo) -> bool:
-    return (
-        1 <= info.size <= 8
-        and info.data_format in {0, 0x25}
-        and (info.values is None or info.scalar_options is not None)
-        and info.byte_order in {"big", "little"}
-        and (info.flags & 0x40 or info.flags & 0x30 != 0x30)
-        and (not info.indexed or 1 <= info.index_size <= 3)
-    )
+    return ParameterCodec(info).readable
 
 
 def engineering(value: int, info: DmpInfo) -> Fraction:
-    if not info.flags & 0x40 and info.flags & 0x30:
-        if not info.scale:
-            raise NiceParameterError("Controller scale is missing")
-        return (
-            Fraction(value, info.scale)
-            if info.flags & 0x10
-            else Fraction(value * info.scale)
-        )
-    return Fraction(value)
+    return ParameterCodec(info).engineering(value)
 
 
 def legacy_parameter_value(coordinator, setting, fallback):
@@ -74,6 +60,8 @@ def legacy_parameter_value(coordinator, setting, fallback):
     if observation is None:
         return fallback
     raw = observation.raw_value
+    if raw is not None and not isinstance(raw, (int, bool)):
+        return None
     return bool(raw) if setting.kind == "boolean" and raw is not None else raw
 
 
@@ -91,6 +79,9 @@ class ControllerConfiguration:
         self._pro_attempts = {}
         self._remove_tick = None
         self.motor_write_lock = asyncio.Lock()
+        self._telemetry_task = None
+        self._remove_telemetry_tick = None
+        self._ratio_attempt = float("-inf")
 
     def sync_session(self):
         epoch = getattr(self._coordinator.client, "reconnect_count", None)
@@ -112,7 +103,7 @@ class ControllerConfiguration:
         try:
             pending = []
             seen = set()
-            for setting in (*ADDITIONAL_SETTINGS, *MOTOR_SETTINGS.values()):
+            for setting in (*ADDITIONAL_SETTINGS, *APP_SETTINGS, *TYPED_SETTINGS_BY_REGISTER.values(), *MOTOR_SETTINGS.values()):
                 address = owner.parameters.address(setting.group, setting.parameter)
                 if address in seen:
                     continue
@@ -122,10 +113,17 @@ class ControllerConfiguration:
                 if owner.parameters.support_for(address, "info") is SupportState.UNSUPPORTED:
                     continue
                 try:
-                    owner.controller_menu.require_permission(setting)
+                    owner.controller_menu.require_read((setting.group, setting.parameter))
                 except NiceParameterError:
                     continue
                 pending.append((setting, address))
+            # Current position is read-only and has no setter in the menu.
+            current = self._coordinator.parameters.address(4, 0x11)
+            if owner.parameters.info_for(current) is None and self._pro_attempts.get(current, 0) < 3 and owner.parameters.support_for(current, "info") is not SupportState.UNSUPPORTED:
+                # The app reads this fixed telemetry command directly, not as an
+                # editable menu item. It does not need a SET-capable menu row.
+                from types import SimpleNamespace
+                pending.insert(0, (SimpleNamespace(group=4, parameter=0x11), current))
             for setting, address in pending[:2]:
                 if owner.reported_moving or generation != self._generation or owner.observations.closed:
                     return
@@ -143,6 +141,8 @@ class ControllerConfiguration:
                     return
                 if info is not None:
                     owner.parameters.record_info(address, info)
+                    if info.function_type == 11:
+                        await self.async_refresh_ratio()
         finally:
             self._pro_metadata_task = None
             owner.async_update_listeners()
@@ -170,6 +170,8 @@ class ControllerConfiguration:
                 timedelta(seconds=CONFIGURATION_TICK_SECONDS),
             )
         self.schedule_refresh()
+        if key == "ctrl_position_current" and self._remove_telemetry_tick is None:
+            self._remove_telemetry_tick = async_track_time_interval(self._coordinator.hass, self._telemetry_tick, timedelta(seconds=1))
 
         def remove():
             self._watched[key] -= 1
@@ -177,6 +179,9 @@ class ControllerConfiguration:
                 del self._watched[key]
             if not self._watched:
                 self.close()
+            elif "ctrl_position_current" not in self._watched and self._remove_telemetry_tick is not None:
+                self._remove_telemetry_tick()
+                self._remove_telemetry_tick = None
 
         return remove
 
@@ -184,6 +189,58 @@ class ControllerConfiguration:
         if self._remove_tick is not None:
             self._remove_tick()
             self._remove_tick = None
+        if self._remove_telemetry_tick is not None:
+            self._remove_telemetry_tick()
+            self._remove_telemetry_tick = None
+
+    @callback
+    def _telemetry_tick(self, now):
+        owner = self._coordinator
+        if owner.observations.closed or not owner.last_update_success or owner.config_entry.pref_disable_polling or owner.lifecycle.block_reason() is not None or "ctrl_position_current" not in self._watched:
+            return
+        interval = 1 if owner.reported_moving else 5
+        if (time.monotonic() - self._last_attempt.get("ctrl_position_current", float("-inf")) >= interval
+                and (self._telemetry_task is None or self._telemetry_task.done())):
+            self._telemetry_task = owner.tasks.create(self._refresh_telemetry(), "nice-motor-current-position")
+
+    async def _refresh_telemetry(self):
+        try:
+            await self.async_refresh_parameter("ctrl_position_current")
+        except (NiceBidiError, OSError):
+            self._last_attempt["ctrl_position_current"] = time.monotonic()
+        finally:
+            self._telemetry_task = None
+
+    def position_ratio(self):
+        cached = self._coordinator.parameters.position_ratio()
+        if cached is not None:
+            return cached
+        data = self._coordinator.data
+        ratio = getattr(data, "transformation_ratio", None)
+        if isinstance(ratio, int) and 0 < ratio < 0xFFFFFFFF:
+            self._coordinator.parameters.record_position_ratio(ratio.to_bytes(4, "big"))
+            return ratio
+        return self._coordinator.parameters.position_ratio()
+
+    async def async_refresh_ratio(self, *, force=False):
+        owner = self._coordinator
+        if owner.reported_moving or not force and time.monotonic() - self._ratio_attempt < 300:
+            return
+        self._ratio_attempt = time.monotonic()
+        generation = owner.observations.generation
+        try:
+            raw = await owner.hass.async_add_executor_job(partial(owner.client.read_dmp_value, 4, 0x10, preemptible=True))
+        except (NiceBidiError, OSError):
+            if force:
+                owner.parameters.record_position_ratio(None)
+                raise NiceParameterError("Controller transformation ratio could not be refreshed") from None
+            return
+        if generation == owner.observations.generation and not owner.observations.closed:
+            ratio = owner.parameters.record_position_ratio(raw)
+            if force and ratio is None:
+                raise NiceParameterError("Controller transformation ratio is not valid")
+        elif force:
+            raise NiceParameterError("Controller ratio read belongs to an obsolete session")
 
     @callback
     def _tick(self, now):
@@ -258,21 +315,34 @@ class ControllerConfiguration:
         owner = self._coordinator
         if owner.observations.closed:
             raise NiceParameterError("Integration is shutting down")
+        telemetry = key == "ctrl_position_current"
         if (
-            owner.reported_moving
+            owner.reported_moving and not telemetry
             or owner.calibration_controller.calibration_state == "running"
         ):
             raise NiceReadPreemptedError("Configuration read waits until movement ends")
+        self.sync_session()
         generation = self._generation
+        observation_generation = owner.observations.generation
+        epoch = getattr(owner.client, "reconnect_count", None)
+        def stale():
+            self.sync_session()
+            return (generation != self._generation or observation_generation != owner.observations.generation
+                    or epoch != getattr(owner.client, "reconnect_count", None) or owner.observations.closed)
         repository = owner.parameters
         info = repository.info_for(address)
         if info is None:
+            if repository.support_for(address, "info") is SupportState.UNSUPPORTED:
+                self._last_attempt[key] = time.monotonic()
+                return
+            if owner.reported_moving:
+                return
             info = await owner.hass.async_add_executor_job(
                 partial(
                     owner.client.read_dmp_info, *definition.binding, preemptible=True
                 )
             )
-            if generation != self._generation or owner.observations.closed:
+            if stale():
                 return
             if info is not None:
                 repository.record_info(address, info)
@@ -281,16 +351,19 @@ class ControllerConfiguration:
             ):
                 repository.record_info(address, None, state=SupportState.UNAVAILABLE)
         if info is not None and scalar_info_valid(info):
+            if info.function_type == 11:
+                await self.async_refresh_ratio()
             if info.indexed:
                 if (
                     info.array_size is not None
                     and 0 < info.array_size <= MAX_INDEXED_ELEMENTS
                 ):
                     for index in range(info.array_size):
+                        if repository.support_for(self.address(definition, index), "get") is SupportState.UNSUPPORTED:
+                            continue
                         if (
-                            owner.reported_moving
-                            or generation != self._generation
-                            or owner.observations.closed
+                            owner.reported_moving and not telemetry
+                            or stale()
                         ):
                             return
                         raw = await owner.hass.async_add_executor_job(
@@ -302,7 +375,7 @@ class ControllerConfiguration:
                                 background=True,
                             )
                         )
-                        if generation != self._generation or owner.observations.closed:
+                        if stale():
                             return
                         repository.observe(
                             self.address(definition, index),
@@ -318,7 +391,7 @@ class ControllerConfiguration:
                         background=True,
                     )
                 )
-                if generation != self._generation or owner.observations.closed:
+                if stale():
                     return
                 repository.observe(address, raw, source="configuration_get")
         self._last_attempt[key] = time.monotonic()
@@ -329,6 +402,8 @@ class ControllerConfiguration:
         self._coordinator.parameters.invalidate_menu_permissions()
         self._last_attempt.clear()
         self._pro_attempts.clear()
+        self._ratio_attempt = float("-inf")
+        self._coordinator.parameters.record_position_ratio(None)
 
     def view(self, key: str, *, index=None) -> ConfigurationView:
         self.sync_session()
@@ -373,8 +448,8 @@ class ControllerConfiguration:
         if info.indexed and index is None:
             return blocked(
                 "indexed",
-                "Indexed elements are separate; motor identities are not assumed",
-                "controller.index_identity",
+                "Select an individual motor element" if definition.motor_identity else "Indexed elements are separate; identities are not assumed",
+                None if definition.motor_identity else "controller.index_identity",
             )
         if index is not None and (
             not info.indexed
@@ -388,51 +463,22 @@ class ControllerConfiguration:
             return blocked("unavailable", "The latest value read did not complete")
         observation = repository.observation_for(address)
         raw = observation.raw_value if observation else None
-        options = info.scalar_options or ()
-        if not options and info.function == 1 and info.size == 1 and info.minimum == 0 and info.maximum == 1 and info.step == 1 and not info.flags & 0x30:
-            options = (0, 1)
-        names = (
-            {0: "off", 1: "on"}
-            if info.function == 1 and options == (0, 1)
-            else ENUM_FUNCTIONS.get(info.function, {})
-        )
-        labels = tuple(
-            (
-                f"{code}: {names.get(code, 'code_' + str(code)).replace('_', ' ').capitalize()}",
-                code,
-            )
-            for code in options
-        )
-        value = scaled_value(raw, info)
-        expected_function = {"%": 0x0A, "s": 0x11, "pulses": 0x14}.get(definition.unit)
-        unit = definition.unit if expected_function == info.function else None
+        codec = ParameterCodec(info, transformation_ratio=self.position_ratio(), names=ENUM_FUNCTIONS.get(info.function))
+        labels = codec.options
+        unit = codec.unit
+        value = observation.value if observation else None
         try:
-            minimum = (
-                float(engineering(info.minimum, info))
-                if info.minimum is not None
-                else None
-            )
-            maximum = (
-                float(engineering(info.maximum, info))
-                if info.maximum is not None
-                else None
-            )
-            step = (
-                float(engineering(info.step, info)) if info.step is not None else None
-            )
-            if options:
-                minimum = float(engineering(min(options), info))
-                maximum = float(engineering(max(options), info))
-        except NiceParameterError:
-            return blocked(
-                "blocked", "The scale is incomplete", "controller.parameter_format"
-            )
-        if labels and raw is not None:
-            value = next(
-                (label for label, code in labels if raw == code),
-                f"{raw}: Unlisted code",
-            )
-        setting = definition.motor_setting if index is not None else definition.setting
+            if codec.kind == "choice" and raw is not None:
+                value = next((label for label, code in labels if raw == code), f"{raw}: Unlisted code")
+            elif codec.kind == "number" and raw is not None:
+                number = codec.engineering(raw)
+                value = int(number) if number.denominator == 1 else float(number)
+            minimum = float(codec.engineering(info.minimum)) if info.minimum is not None and not labels and codec.numeric else None
+            maximum = float(codec.engineering(info.maximum)) if info.maximum is not None and not labels and codec.numeric else None
+            step = float(codec.engineering(info.step)) if info.step is not None and not labels and codec.numeric else None
+        except NiceParameterError as error:
+            return blocked("unavailable", str(error), "controller.parameter_format")
+        setting = definition.motor_setting if index is not None else definition.typed_setting if owner.controller_menu.enabled else definition.setting
         if setting is not None and not info.indexed:
             dynamic_max = None
             if setting.dynamic_max_field and owner.data is not None:
@@ -443,8 +489,8 @@ class ControllerConfiguration:
             try:
                 low, high = repository.limits(setting, dynamic_max=dynamic_max)
                 minimum, maximum = (
-                    float(engineering(low, info)),
-                    float(engineering(high, info)),
+                    float(codec.engineering(low)),
+                    float(codec.engineering(high)),
                 )
             except NiceParameterError:
                 pass  # the write policy below explains the contradiction
@@ -460,7 +506,9 @@ class ControllerConfiguration:
         )
         if info.indexed:
             reason, gap = "Indexed motor identity is not defined by the app", "controller.index_identity"
-            if definition.motor_setting is not None and index is not None:
+            if definition.symbol == "CTRL_POSITION_CURRENT" and index is not None:
+                reason, gap = "Read-only motor current position", None
+            elif definition.motor_setting is not None and index is not None:
                 try:
                     owner.controller_menu.require_permission(definition.motor_setting)
                     candidate = raw if raw is not None else (info.scalar_options[0] if info.scalar_options else info.minimum)
@@ -498,7 +546,7 @@ class ControllerConfiguration:
     async def async_write(self, key: str, value, *, option=False, index=None):
         definition = self.definition(key)
         view = self.view(key, index=index)
-        setting = definition.motor_setting if index is not None else definition.setting
+        setting = definition.motor_setting if index is not None else definition.typed_setting if self._coordinator.controller_menu.enabled else definition.setting
         if not view.writable or setting is None:
             raise HomeAssistantError(view.reason or "Parameter is not writable")
         expected_info = self._coordinator.parameters.info_for(self.address(definition))
@@ -513,15 +561,18 @@ class ControllerConfiguration:
             )
             raw = prepared.value
         if index is not None:
-            await self._coordinator.async_write_indexed_setting(setting, raw, index, expected_info=expected_info)
+            await self._coordinator.async_write_indexed_setting(setting, raw, index, expected_info=expected_info,
+                **({"expected_ratio": self.position_ratio()} if expected_info.function_type == 11 else {}))
         else:
-            await self._coordinator.async_write_setting(setting, raw)
+            await self._coordinator.async_write_setting(setting, raw,
+                **({"expected_info": expected_info, "expected_ratio": self.position_ratio() if expected_info.function_type == 11 else None}
+                   if setting.requires_menu_permission else {}))
 
     def report(self):
         result = {}
         for key, definition in PARAMETERS_BY_KEY.items():
             info = self._coordinator.parameters.info_for(self._coordinator.parameters.address(*definition.binding)) if definition.binding else None
-            if definition.existing_read and not (definition.motor_setting and info and info.indexed):
+            if definition.existing_read and not definition.safe_read:
                 result[key] = {
                     "state": "implemented",
                     "operation": definition.existing_read,
@@ -557,8 +608,18 @@ class ControllerConfiguration:
                 else None,
                 "binding": definition.binding,
                 "app_id": definition.app_id,
+                "value_kind": ParameterCodec(info).kind if info else "unknown",
+                "value": view.value,
+                "raw_value": view.raw_value,
+                "unit": view.unit,
+                "minimum": view.minimum,
+                "maximum": view.maximum,
+                "step": view.step,
+                "value_format": ParameterCodec(info).format_name if info else None,
+                "transformation_ratio": self.position_ratio() if info and info.function_type == 11 else None,
+                "existing_read_path": definition.existing_read,
             }
-            if definition.motor_setting and info and info.indexed and info.array_size is not None:
+            if definition.motor_identity and info and info.indexed and info.array_size is not None:
                 result[key]["motor_elements"] = [
                     {"index": i, "motor": motor_name(i),
                      "state": (element := self.view(key, index=i)).state,

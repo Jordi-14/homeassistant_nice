@@ -32,6 +32,7 @@ from .models.commands import CommandAcknowledgement, CommandReceipt
 from .session_state import SessionState
 from .protocol.nhk.access import parse_pairings, validate_user_change, user_change_body, parse_response
 from .parameters import ParameterRepository, PreparedParameterWrite, SupportState
+from .protocol.t4.values import ParameterCodec
 from .models.credentials import NiceCredentials as NiceBidiCredentials
 from .models.administration import (
     NiceGroupSnapshot,
@@ -107,7 +108,7 @@ from .protocol.t4.dmp import (
 )
 from .protocol.t4.history import ControllerHistoryRow
 from .protocol.t4.replies import checked_dmp_reply
-from .protocol.t4.settings import SETTINGS_BY_REGISTER
+from .protocol.t4.settings import SETTINGS_BY_REGISTER, TYPED_SETTINGS_BY_REGISTER
 from .protocol.t4.info import DMP_INFO_FLAGS, DmpInfo, decode_dmp_info
 from .protocol.t4.registers import (
     CONTROLLER_TARGET,
@@ -934,7 +935,7 @@ class NiceBidiClient:
         if (target is None or target.device_id != self.device_id
                 or (target.address, target.endpoint) != (0, 3)
                 or (target.group, target.parameter) != (prepared.setting.group, prepared.setting.parameter)
-                or (target.index is None and SETTINGS_BY_REGISTER.get((target.group, target.parameter)) != prepared.setting)):
+                or (target.index is None and prepared.setting not in (SETTINGS_BY_REGISTER.get((target.group, target.parameter)), TYPED_SETTINGS_BY_REGISTER.get((target.group, target.parameter))))):
             raise NiceParameterError("Prepared parameter has an incompatible target or definition")
         if target.index is not None:
             current = self.parameters.prepare_indexed_write(prepared.setting, prepared.value, target.index)
@@ -942,7 +943,15 @@ class NiceBidiClient:
                 raise NiceParameterError("Motor metadata changed before writing")
         if not prepared.payload or prepared.byte_order not in {"big", "little"}:
             raise NiceParameterError("Prepared parameter has an invalid value format")
-        if prepared.payload != prepared.value.to_bytes(len(prepared.payload), prepared.byte_order):
+        if prepared.metadata is not None:
+            if self.parameters.info_for(target) != prepared.metadata:
+                raise NiceParameterError("Prepared controller metadata changed")
+            expected_payload = ParameterCodec(prepared.metadata, transformation_ratio=self.parameters.position_ratio()).encode(prepared.value)
+        elif isinstance(prepared.value, int) and not isinstance(prepared.value, bool):
+            expected_payload = prepared.value.to_bytes(len(prepared.payload), prepared.byte_order)
+        else:
+            raise NiceParameterError("Prepared scalar value is invalid")
+        if prepared.payload != expected_payload:
             raise NiceParameterError("Prepared parameter payload is inconsistent")
         return self._run_command_once(
             lambda: self._write_dmp_register_locked(target.group, target.parameter, prepared.payload, **({"index": target.index} if target.index is not None else {})),
@@ -1496,8 +1505,8 @@ class NiceBidiClient:
             if setting and setting.legacy_status:
                 observation = self.parameters.observe(self.parameters.address(setting.group, setting.parameter), parsed.value)
                 values[setting.key] = (
-                    bool(observation.raw_value) if setting.kind == "boolean" and observation.raw_value is not None
-                    else observation.raw_value
+                    bool(observation.raw_value) if setting.kind == "boolean" and isinstance(observation.raw_value, (int, bool))
+                    else observation.raw_value if isinstance(observation.raw_value, (int, bool)) else None
                 )
         times = {}
         bindings = {**STATUS_FIELD_REGISTERS, **CORE_FIELD_REGISTERS, "position": "04/11"}

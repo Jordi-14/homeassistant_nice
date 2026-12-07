@@ -11,16 +11,16 @@ No generic planned or review_required source disposition is accepted by the clos
 | Disposition | Source items | Meaning |
 | --- | ---: | --- |
 | app_prototype | 54 | App dummy/demo flow, not a verified operational protocol |
-| blocked | 820 | Named gap and negative execution boundary |
+| blocked | 819 | Named gap and negative execution boundary |
 | external_dependency | 394 | A host/hardware/transport dependency remains unavailable |
 | generated_reference | 2 | Resource/build constant retained only for provenance |
 | ha_native | 458 | Use native HA/Companion UI or software; no duplicate engine |
-| implemented | 79 | Named reviewed action/setting path exists; device support/permissions remain separate |
+| implemented | 155 | Named reviewed action/setting path exists; device support/permissions remain separate |
 | implemented_read_only | 8 | Scoped inspection path; no resource execution |
 | manufacturer_app | 543 | Use the manufacturer app for vendor-only workflows/resources |
 | non_capability | 1 | Sentinel or undefined enum item |
 | privacy_protected | 9 | Secret/security material deliberately excluded from generic probe/export |
-| supported_read_only | 100 | Read only with complete validated metadata |
+| supported_read_only | 25 | Read only with complete validated metadata |
 | supported_subset | 843 | Named runtime family exists with explicit additional gaps |
 | supporting_evidence | 628 | Shared model/utility/container, not a standalone capability |
 
@@ -76,13 +76,13 @@ An already loaded CORE entry can request the same reader from Configure. Non-COR
 | upgrade_identity | software_fixture | Legacy/current entry migration, credential and entity-ID preservation, unload/reload fences | No registry migration is introduced by b11; fixtures do not establish every historical custom entity name. |
 | shared_wifi_routes | software_fixture | BiDi-WiFi, IT4WIFI, CU_WIFI and local/cloud/fallback serialization, no automatic write replay | All firmware/network variants have not been physically tested. |
 | position_and_motion | software_fixture | Sparse/live position, directional learned bands, 90% animation, stop/reversal and queued commands | Normal-use hardware confirmation remains part of the beta campaign; no unattended movement test is run. |
-| parameters_and_permissions | software_fixture | Scalar/indexed metadata, model restrictions, menu rights, scope and exactly-once readback | Per-motor and unverified indexed writes remain blocked. Pro scalar controls require explicit selection, module admin, current menu/INFO and device acceptance. |
+| parameters_and_permissions | software_fixture | Native typed INFO/value interpretation, app-menu scalar and indexed parameters, controller constraints, virtual ratios, fresh permissions and one-send readback | App-identified motor writes use the verified one-byte index codec. Secrets, procedures, unknown structures and wider-index writes remain blocked; specific controller firmware still needs ordinary beta validation. |
 | diagnostics_privacy | software_fixture | Event/history interpretation, retained flags, receiver suppression and bounded export | Unknown native receiver/history structures are not published as decoded data. |
 | installer_interruption | software_fixture | Durable intent, worker/storage drain, irreversible cancellation boundaries and recovery acknowledgement | No live learning, reset, restore, enrollment or firmware mutation is performed. |
 | ha_native_boundary | software_fixture | No duplicate organization/scheduler, fixed read-only cloud paths, correct category guard and secret cleanup | Cloud copies are not proof of device execution, timezone or an actual HA conflict. |
 | live_cloud_empty_account | live_scope_verified_content_pending | b10 beta feedback verified account/accessory binding and reported no configured records, but collection shapes were unrecognized | Raw replies were deliberately not retained. b11 supports explicit successful null collections and safe shape evidence; live content needs rechecking on b11. |
 | core_readonly | source_and_software_fixture | Recovered shared NHK session/TABLE_READ and version-bracketed rule/scene counts | No physical CORE target was supplied. Actuation, schedule interpretation and actual execution remain unverified. |
-| proview_nfc_native | source_only_blocked | ProView/NFC/receiver and model-specific native dependencies | The supplied native library enables the audited read-only subset only; host adapters, receiver contracts and model-specific fixtures remain incomplete. |
+| proview_nfc_native | source_only_blocked | ProView/NFC/receiver and model-specific native dependencies | The supplied library supports audited metadata interpretation, packet encoding and telemetry. Phone host adapters and complete receiver/installer procedure contracts remain separate work. |
 
 The matrix is machine-readable in [validation_matrix.json](../custom_components/nice_bidiwifi/validation_matrix.json); CI checks its regression references. Fixture/software success does not establish universal firmware compatibility. Installer mutations, full CORE/ProView control, missing native decoders and model-specific writes remain blocked with exact missing/completion records in the gap register. No live gate movement, relearning, reset, receiver enrollment, firmware write, cloud-resource change or HA-automation mutation was performed for closure.
 

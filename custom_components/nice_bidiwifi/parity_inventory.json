@@ -2023,15 +2023,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_acceleration"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -2267,15 +2265,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_automatic_working_1"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -2379,15 +2375,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_balancing"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -2459,15 +2453,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_brake_mode"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -2487,15 +2479,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_braking_level"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -2543,15 +2533,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_burglary_mode"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -2843,15 +2831,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_compensation_sensible_border"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -2955,15 +2941,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_deceleration"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -2983,15 +2967,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_deceleration_force"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -3011,15 +2993,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_deceleration_force_closing"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -3039,15 +3019,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_deceleration_force_opening"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -3093,15 +3071,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_deceleration_position_intermediate"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -3425,15 +3401,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_disable_control"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -3453,15 +3427,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_discharging_closing"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -3481,15 +3453,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_discharging_opening"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -3593,15 +3563,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_emergency_deceleration"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -3621,15 +3589,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_emergency_mode"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -3677,15 +3643,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_force_automatic_maximum"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -3705,15 +3669,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_force_automatic_minimum"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -3733,15 +3695,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_force_automatic_slowing_down_maximum"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -3761,15 +3721,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_force_automatic_slowing_down_minimum"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -3815,15 +3773,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_force_cruise"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -3871,15 +3827,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_force_management"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -4065,15 +4019,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_function_mode"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -4093,15 +4045,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_heating"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -4121,15 +4071,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_initial_deceleration_during_closing"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -4149,15 +4097,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_initial_deceleration_during_opening"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -4309,15 +4255,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_input_5"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -4337,15 +4281,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_input_6"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -4667,15 +4609,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_internal_radio_inh"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -4945,15 +4885,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_loop_activation_mode"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -4973,15 +4911,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_loop_activation_time"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -5141,15 +5077,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_loop_sensibility"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -5169,15 +5103,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_loop_supply"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -5225,15 +5157,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_loop_working_mode"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -5587,15 +5517,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_manual_force"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -5615,15 +5543,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_minimum_frequency"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -5723,15 +5649,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_mode_command_alt_preclosing"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -5777,15 +5701,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_mode_command_emergency"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -5857,15 +5779,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_mode_command_photo_1"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -5989,15 +5909,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_mode_command_reverse_obstacle_during_closing"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -6017,15 +5935,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_mode_command_reverse_obstacle_during_opening"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -6123,15 +6039,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_mode_delay_inversion_foto"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -6179,15 +6093,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_mode_input_pause_time"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -6207,15 +6119,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_mode_input_reclose_after_photo"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -6261,15 +6171,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_mode_traffic_light_bluebus"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -6741,15 +6649,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_output_3"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -6769,15 +6675,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_output_4"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -6797,15 +6701,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_output_5"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -6825,15 +6727,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_output_6"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -6879,15 +6779,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_pedestrian_position_opening_1"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -6907,15 +6805,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_pedestrian_position_opening_2"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -6935,15 +6831,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_pedestrian_position_opening_3"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -6963,15 +6857,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_phase_shift_closing"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -6991,15 +6883,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_phase_shift_opening"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -7019,15 +6909,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_position_amperometric_exclusion"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -7047,15 +6935,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_position_closing"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -7075,15 +6961,15 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "blocked",
+      "disposition": "supported_read_only",
       "family": "controller",
       "features": [
         "controller.configuration"
       ],
       "blocking_gaps": [
-        "controller.binding_map"
+        "controller.parameter_format"
       ],
-      "reason": "App enum ID is not a verified wire binding, permission or complete state-changing procedure.",
+      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -7103,15 +6989,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_position_maximum_opening"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -7131,15 +7015,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_position_minimum_closing"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -7159,15 +7041,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_position_opening"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -7187,15 +7067,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_position_photo_exclusion"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -7215,15 +7093,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_position_recovery_for_sensible_border"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -7375,15 +7251,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_quantity_brief_inversion"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -7810,15 +7684,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_sensitivity_closing"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -7866,15 +7738,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_sensitivity_deceleration_closing"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -7894,15 +7764,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_sensitivity_deceleration_opening"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -7950,15 +7818,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_sensitivity_intervention_time"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -7978,15 +7844,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_sensitivity_obstacle"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -8006,15 +7870,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_sensitivity_opening"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -8060,15 +7922,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_speed_cruise"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -8088,15 +7948,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_speed_deceleration"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -9480,15 +9338,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_time_force_operation"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -9508,15 +9364,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_time_maximum_work"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -9644,15 +9498,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_type_inversion"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -9750,15 +9602,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_water_hammer"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -9778,15 +9628,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "supported_read_only",
+      "disposition": "implemented",
       "family": "controller",
       "features": [
-        "controller.configuration"
+        "setting.app_weight"
       ],
-      "blocking_gaps": [
-        "controller.parameter_format"
-      ],
-      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
+      "blocking_gaps": [],
+      "reason": "Reviewed scalar editor; Pro-only settings require explicit Pro mode, complete fresh menu/INFO, module admin and device acceptance.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,

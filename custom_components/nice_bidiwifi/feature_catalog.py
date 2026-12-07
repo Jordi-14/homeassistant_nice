@@ -138,8 +138,8 @@ GAPS = (
     EvidenceGap(
         "controller.parameter_format",
         "Controller value format or operation is not verified",
-        "A symbol/register alone does not establish its type, scale, unit or procedure semantics.",
-        "Verify dynamic INFO and matching value fixtures, then add a scoped decoder and reviewed binding.",
+        "The native-derived parameter interpreter implements known function/format translation, numeric/signed/text reads, units, options and virtual ratios. A symbol alone still does not establish an unrecognized structure or an executable procedure.",
+        "Extend the typed codec only with a verified native/consumer contract and fixtures. Retain read-only/blocked treatment for secrets, procedures and unknown structures.",
     ),
     EvidenceGap(
         "controller.binding_map",
@@ -162,7 +162,7 @@ GAPS = (
     EvidenceGap(
         "native.t4_library.pro_2_18",
         "Remaining native/model contracts need individual validation",
-        "The complete Pro 2.18 base and both arm64 splits have verified matching v2/v3 signer certificates, and the native bytes match. Audited read-only contracts are implemented; additional native procedures still require individual layout and model-specific hardware validation.",
+        "The complete Pro 2.18 base and both arm64 splits have verified matching v2/v3 signer certificates, and the native bytes match. Audited metadata interpretation, receiver telemetry and indexed parameter encoding are implemented. Additional procedures still need their complete operation/recovery contracts.",
         "Extend the fingerprinted native audit and add sanitized request/reply and model-specific fixtures before enabling additional bindings.",
     ),
     EvidenceGap(

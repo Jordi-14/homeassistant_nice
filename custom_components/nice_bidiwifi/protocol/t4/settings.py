@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
+from ...app_parameter_data import APP_SCALAR_PARAMETERS
 
 
 class DmpWriteSafety(StrEnum):
@@ -29,6 +30,8 @@ class DmpSetting:
     kind: str = "integer"
     requires_menu_permission: bool = False
     legacy_status: bool = True
+    metadata_driven: bool = False
+    local_only: bool = False
 
 
 AUTO_CLOSE = DmpSetting("auto_close", 0x04, 0x80, maximum=1, kind="boolean")
@@ -146,6 +149,7 @@ ADDITIONAL_SETTINGS = tuple(
         requires_menu_permission=True,
         legacy_status=False,
         kind=kind,
+        metadata_driven=True,
     )
     for key, parameter, size, maximum, unit, kind in (
         ("config_opening_slowdown_position", 0x24, 2, 0xFFFFFF, "pulses", "integer"),
@@ -189,3 +193,26 @@ SETTINGS.update((setting.key, setting) for setting in ADDITIONAL_SETTINGS)
 SETTINGS_BY_REGISTER.update(
     ((setting.group, setting.parameter), setting) for setting in ADDITIONAL_SETTINGS
 )
+
+# The bundled Pro menu supplies ordinary editable fields. Operations, secrets
+# and extraordinary-maintenance entries are excluded from this reviewed set.
+APP_SETTINGS = tuple(
+    DmpSetting("app_" + symbol.removeprefix("CTRL_").lower(), 4, parameter,
+               minimum=-(1 << 63), maximum=(1 << 64) - 1,
+               requires_menu_permission=True, legacy_status=False,
+               metadata_driven=True, local_only=local_only)
+    for symbol, parameter, local_only, _alert in APP_SCALAR_PARAMETERS
+)
+SETTINGS.update((setting.key, setting) for setting in APP_SETTINGS)
+SETTINGS_BY_REGISTER.update(((setting.group, setting.parameter), setting) for setting in APP_SETTINGS)
+
+# Raw compatibility controls keep their historical APIs. Pro parameter aliases
+# use the same INFO-driven contract as the new app fields.
+TYPED_SETTINGS_BY_REGISTER = {
+    binding: setting if setting.requires_menu_permission else DmpSetting(
+        "typed_" + setting.key, setting.group, setting.parameter,
+        minimum=-(1 << 63), maximum=(1 << 64) - 1,
+        requires_menu_permission=True, legacy_status=False, metadata_driven=True,
+    )
+    for binding, setting in SETTINGS_BY_REGISTER.items()
+}

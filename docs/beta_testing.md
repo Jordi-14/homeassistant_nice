@@ -1,8 +1,9 @@
 # Beta Testing
 
-Current stable: **[0.9.0](release_0_9_0.md)**. The motor-parameter beta is
-**[0.9.1b1](indexed_motor_parameters.md)**, with separate app-identified motor
-settings. **[0.9.0rc5](https://github.com/Jordi-14/homeassistant_nice/releases/tag/v0.9.0rc5)**
+Current stable: **[0.9.0](release_0_9_0.md)**. The parameter-parity beta is
+**[0.9.1b2](controller_parameter_parity.md)**, with expanded controller parameters,
+native value interpretation and separate motor telemetry.
+**[0.9.0rc5](https://github.com/Jordi-14/homeassistant_nice/releases/tag/v0.9.0rc5)**
 remains available as the 0.9.0 test baseline and shares the stable runtime except
 for its version number. Earlier beta/RC downloads are withdrawn; the versioned
 sections below document historical changes rather than recommend installing

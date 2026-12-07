@@ -30,7 +30,7 @@ def diagnostic_profile(info):
         "success_validity": "not_established",
         "newest_slot": "unknown",
         "hardware_scaling": "controller_INFO_availability_and_scales",
-        "motor_identity": "only_decoded_descriptor_fields_no_inferred_aggregate",
+        "motor_identity": "app_identified_parameter_and_current_position_indexes; no_inferred_aggregate",
         "legacy_abnormal_stop_detector": "inferred_experimental_heuristic_not_physical_cause",
         "gaps": gaps,
     }

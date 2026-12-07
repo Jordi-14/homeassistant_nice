@@ -36,7 +36,7 @@ from tests.native_menu_fixtures import install_menu_fixture, set_pro_controls
 from tests.test_client import _client, _dmp_response
 from tests.test_controller_menu import instance
 
-INFO = DmpInfo(2, 0, 0x14, 0x81, minimum=0, maximum=4000, step=1, array_size=2)
+INFO = DmpInfo(2, 0, 0x13, 0x81, minimum=0, maximum=4000, step=1, array_size=2)
 OPENING = PARAMETERS_BY_KEY["ctrl_position_opening"]
 SETTING = MOTOR_SETTINGS[(4, 0x18)]
 

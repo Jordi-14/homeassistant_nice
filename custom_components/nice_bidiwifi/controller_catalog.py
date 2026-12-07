@@ -12,7 +12,7 @@ from .protocol.t4.options import (
     OUTPUT_FUNCTIONS,
     STANDBY_MODES,
 )
-from .protocol.t4.settings import SETTINGS_BY_REGISTER, DmpSetting
+from .protocol.t4.settings import SETTINGS_BY_REGISTER, TYPED_SETTINGS_BY_REGISTER, DmpSetting
 from .protocol.t4.motors import MOTOR_SETTINGS, MOTOR_SYMBOLS
 
 # Reviewed configuration GET candidates. No menu, credential, radio memory,
@@ -24,6 +24,7 @@ READ_PARAMETERS = frozenset(
         0x06,
         0x0D,
         0x10,
+        0x11,
         0x12,
         0x13,
         0x16,
@@ -191,6 +192,14 @@ class ControllerParameter:
     @property
     def motor_setting(self) -> DmpSetting | None:
         return MOTOR_SETTINGS.get(self.binding) if self.symbol in MOTOR_SYMBOLS else None
+
+    @property
+    def typed_setting(self) -> DmpSetting | None:
+        return TYPED_SETTINGS_BY_REGISTER.get(self.binding)
+
+    @property
+    def motor_identity(self) -> bool:
+        return self.motor_setting is not None or self.symbol == "CTRL_POSITION_CURRENT"
 
     @property
     def unit(self) -> str | None:
