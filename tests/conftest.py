@@ -21,6 +21,7 @@ from custom_components.nice_bidiwifi.client import (
     NiceBidiDeviceInfo,
     NiceBidiServiceCapability,
     NiceBidiStatus,
+    NiceReadPreemptedError,
 )
 from custom_components.nice_bidiwifi.const import (
     CONF_DEVICE_ID,
@@ -28,10 +29,18 @@ from custom_components.nice_bidiwifi.const import (
     CONF_T4_TIMEOUT_MS,
     CONF_TARGET_MAC,
 )
+from custom_components.nice_bidiwifi.diagnostic_reports import DiagnosticReports
 from custom_components.nice_bidiwifi.models.administration import (
     NiceGroupSnapshot,
     NiceInterfaceClock,
     NiceLogSnapshot,
+)
+from custom_components.nice_bidiwifi.observations import ObservationStore
+from custom_components.nice_bidiwifi.parameters import ParameterRepository
+from custom_components.nice_bidiwifi.protocol.nhk.access import (
+    PairedUser,
+    PairingsSnapshot,
+    UserRole,
 )
 from custom_components.nice_bidiwifi.protocol.t4.settings import DmpSetting
 from custom_components.nice_bidiwifi.write_policy import dmp_write_block_reason
@@ -92,7 +101,6 @@ def make_status(
     total_maneuver_count: int | None = 345,
     limit_closed: bool | None = False,
     limit_open: bool | None = True,
-    photocell: bool | None = False,
     obstacle: bool | None = True,
     auto_close: bool | None = True,
     photo_close: bool | None = False,
@@ -100,16 +108,16 @@ def make_status(
     standby: bool | None = False,
     pre_flash: bool | None = False,
     key_lock: bool | None = False,
-    last_stop_reason: str | None = "obstacle_by_encoder",
     diagnostics_parameters: str
     | None = "00 00 00 bc 00 bc 00 00 00 20 00 00 00 00 00 33 00 00 00 00 00 00 00 00 00 00 00 00",
+    motor_temperature: int | None = 42,
+    service_voltage: int | None = 32,
     oxi_detected: bool | None = True,
     oxi_product: str | None = "OXI",
+    bluebus_devices: dict[str, str] | None = {"photo": "on"},  # noqa: B006
+    last_maneuvers: tuple[str, ...] | None = ("ok",) * 8,
 ) -> NiceBidiStatus:
     """Create a Nice status object."""
-    diagnostic_bytes = (
-        bytes.fromhex(diagnostics_parameters) if diagnostics_parameters else b""
-    )
     return NiceBidiStatus(
         state=state,
         position=position,
@@ -135,7 +143,6 @@ def make_status(
         total_maneuver_count=total_maneuver_count,
         limit_closed=limit_closed,
         limit_open=limit_open,
-        photocell=photocell,
         obstacle=obstacle,
         auto_close=auto_close,
         photo_close=photo_close,
@@ -143,14 +150,13 @@ def make_status(
         standby=standby,
         pre_flash=pre_flash,
         key_lock=key_lock,
-        last_stop_reason=last_stop_reason,
         diagnostics_parameters=diagnostics_parameters,
-        motor_temperature=(
-            diagnostic_bytes[15] - 9 if len(diagnostic_bytes) > 15 else None
-        ),
-        service_voltage=(diagnostic_bytes[9] if len(diagnostic_bytes) > 9 else None),
+        motor_temperature=motor_temperature,
+        service_voltage=service_voltage,
         oxi_detected=oxi_detected,
         oxi_product=oxi_product,
+        bluebus_devices=bluebus_devices,
+        last_maneuvers=last_maneuvers,
     )
 
 
@@ -228,6 +234,7 @@ class FakeClient:
 
     def __init__(self) -> None:
         self.actions: list[str] = []
+        self.t4_actions: list[str] = []
         self.dep_actions: list[str] = []
         self.closed = False
         self.read_status_result = make_status(
@@ -242,6 +249,7 @@ class FakeClient:
         )
         self.read_info_result = make_device_info()
         self.read_status_error: Exception | None = None
+        self.read_status_extra_registers: list[tuple] = []
         self.read_nhk_status_error: Exception | None = None
         self.read_info_error: Exception | None = None
         self.send_action_error: Exception | None = None
@@ -249,6 +257,9 @@ class FakeClient:
         self.write_dmp_register_error: Exception | None = None
         self.read_logs_result = NiceLogSnapshot(events=())
         self.read_groups_result = NiceGroupSnapshot(groups=())
+        self.read_t4_logs_result: tuple = ()
+        self.read_t4_logs_error: Exception | None = None
+        self.read_t4_logs_calls = 0
         self.read_logs_error: Exception | None = None
         self.read_groups_error: Exception | None = None
         self.update_interface_name_error: Exception | None = None
@@ -260,7 +271,11 @@ class FakeClient:
         self.info_reads = 0
         self.nhk_status_reads = 0
         self.read_status_include_extended: list[bool] = []
+        self.read_status_preemptible: list[bool] = []
         self.dmp_writes: list[tuple[int, int, int, int]] = []
+        self.dmp_values = {}
+        self.value_reads = []
+        self.read_dmp_value_error = None
         self.event_callbacks: list = []
         self.event_failure_callbacks: list = []
 
@@ -304,19 +319,38 @@ class FakeClient:
         """Return no persistent fake error."""
         return None
 
-    def read_status(self, *, include_extended: bool = False) -> NiceBidiStatus:
+    def read_status(
+        self, *, include_extended: bool = False, preemptible: bool = False, extra_registers=()
+    ) -> NiceBidiStatus:
         """Return status or raise a configured error."""
+        self.read_status_extra_registers.append(extra_registers)
         self.read_status_include_extended.append(include_extended)
+        self.read_status_preemptible.append(preemptible)
         if self.read_status_error is not None:
             raise self.read_status_error
         return self.read_status_result
 
-    def read_nhk_status(self) -> NiceBidiStatus:
+    def read_nhk_status(self, *, preemptible: bool = False) -> NiceBidiStatus:
         """Return NHK status or raise a configured error."""
         self.nhk_status_reads += 1
         if self.read_nhk_status_error is not None:
             raise self.read_nhk_status_error
         return self.read_nhk_status_result
+
+    @property
+    def access_session_scope(self):
+        return ("local", self.reconnect_count)
+
+    def read_pairings(self, *, background=False):
+        return PairingsSnapshot((PairedUser("1","user","source",UserRole.ADMIN),))
+
+    def read_dmp_info(self, group: int, parameter: int, *, preemptible: bool = False):
+        """Return no INFO unless a test sets one; yield once per queued preemption."""
+        self.dmp_info_reads = getattr(self, "dmp_info_reads", []) + [(group, parameter, preemptible)]
+        if preemptible and getattr(self, "dmp_info_preempt_at", None) == (group, parameter):
+            self.dmp_info_preempt_at = None
+            raise NiceReadPreemptedError("INFO read yielded to a pending command")
+        return getattr(self, "dmp_info", {}).get((group, parameter))
 
     def read_info(self) -> NiceBidiDeviceInfo:
         """Return device info or raise a configured error."""
@@ -325,8 +359,10 @@ class FakeClient:
             raise self.read_info_error
         return self.read_info_result
 
-    def send_action(self, action: str) -> None:
+    def send_action(self, action: str, *, before_dispatch=None) -> None:
         """Record a command or raise a configured error."""
+        if before_dispatch is not None:
+            before_dispatch()
         if self.send_action_error is not None:
             raise self.send_action_error
         self.actions.append(action)
@@ -337,14 +373,24 @@ class FakeClient:
             raise self.read_logs_error
         return self.read_logs_result
 
+    def read_t4_logs(self, max_rows: int = 100, *, preemptible: bool = False) -> tuple:
+        """Return controller history rows or raise a configured error."""
+        self.read_t4_logs_calls += 1
+        self.read_t4_logs_args = (max_rows, preemptible)
+        if self.read_t4_logs_error is not None:
+            raise self.read_t4_logs_error
+        return self.read_t4_logs_result
+
     def read_groups(self) -> NiceGroupSnapshot:
         """Return a group snapshot or raise a configured error."""
         if self.read_groups_error is not None:
             raise self.read_groups_error
         return self.read_groups_result
 
-    def update_interface_name(self, name: str) -> None:
+    def update_interface_name(self, name: str, *, before_dispatch=None) -> None:
         """Record a name update and expose it to the INFO round trip."""
+        if before_dispatch is not None:
+            before_dispatch()
         if self.update_interface_name_error is not None:
             raise self.update_interface_name_error
         self.updated_interface_names.append(name)
@@ -353,8 +399,10 @@ class FakeClient:
             interface_name=name,
         )
 
-    def update_interface_clock(self, clock: NiceInterfaceClock) -> None:
+    def update_interface_clock(self, clock: NiceInterfaceClock, *, before_dispatch=None) -> None:
         """Record a clock update and expose it to the INFO round trip."""
+        if before_dispatch is not None:
+            before_dispatch()
         if self.update_interface_clock_error is not None:
             raise self.update_interface_clock_error
         self.updated_interface_clocks.append(clock)
@@ -365,29 +413,56 @@ class FakeClient:
             interface_dst=clock.dst,
         )
 
-    def reboot_interface(self) -> None:
+    def reboot_interface(self, *, before_dispatch=None) -> None:
         """Record an interface reboot request."""
+        if before_dispatch is not None:
+            before_dispatch()
         if self.reboot_interface_error is not None:
             raise self.reboot_interface_error
         self.interface_reboots += 1
 
-    def send_dep_action(self, action: str) -> None:
+    def send_dep_action(self, action: str, *, before_dispatch=None) -> None:
         """Record a DEP command or raise a configured error."""
+        if before_dispatch is not None:
+            before_dispatch()
         if self.send_dep_action_error is not None:
             raise self.send_dep_action_error
         self.dep_actions.append(action)
 
+    def send_t4_action(self, action: str, *, before_dispatch=None) -> None:
+        """Record a T4Action (NHK CHANGE) command."""
+        if before_dispatch is not None:
+            before_dispatch()
+        self.t4_actions.append(action)
+
     def write_dmp_register(
-        self, group: int, parameter: int, value: int, *, size: int = 1
+        self, group: int, parameter: int, value: int, *, size: int = 1, byte_order="big", before_dispatch=None
     ) -> None:
         """Record a DMP write or raise a configured error."""
         if self.write_dmp_register_error is not None:
             raise self.write_dmp_register_error
+        if before_dispatch is not None:
+            before_dispatch()
         self.dmp_writes.append((group, parameter, value, size))
+        self.dmp_values.setdefault((group, parameter), value.to_bytes(size, byte_order))
+
+    def read_dmp_value(self, group, parameter, *, preemptible=False, background=False):
+        self.value_reads.append((group, parameter))
+        if self.read_dmp_value_error is not None:
+            raise self.read_dmp_value_error
+        return self.dmp_values.get((group, parameter))
+
+    def write_parameter(self, prepared, *, before_dispatch=None):
+        return self.write_dmp_register(prepared.setting.group, prepared.setting.parameter, prepared.value,
+            size=len(prepared.payload), byte_order=prepared.byte_order, before_dispatch=before_dispatch)
 
     def close(self) -> None:
         """Record that the client was closed."""
         self.closed = True
+
+
+    def shutdown(self):
+        self.close()
 
 
 class FakeCoordinator:
@@ -396,6 +471,14 @@ class FakeCoordinator:
     def __init__(self) -> None:
         self.data = make_status()
         self.device_info = make_device_info()
+        self.setting_info = {}
+        self.register_info = {}
+        self.parameters = ParameterRepository()
+        self.controller_configuration = None
+        self.event_controller = SimpleNamespace(diagnostic_reports=DiagnosticReports({}))
+        self.observations = ObservationStore()
+        self.tasks = SimpleNamespace(pending=0)
+        self.movement_speed_profile = {}
         self.capabilities = None
         self.status_polling_supported = True
         self.last_update_success = True
@@ -427,6 +510,16 @@ class FakeCoordinator:
         self.malformed_protocol_event_count = 0
         self.last_event_at = None
         self.last_event_cause = None
+        self.abnormal_stop_count = 0
+        self.controller_event_history: tuple = ()
+        self.controller_event_history_error: str | None = None
+        self.controller_limits_changed = None
+        self.last_abnormal_stop = None
+        self.last_t4_cause = None
+        self.last_t4_change_state = None
+        self.last_t4_basic_diagnostic = None
+        self.last_t4_advanced_diagnostic = None
+        self.last_t4_command = None
         self.basic_diagnostic_code = None
         self.advanced_diagnostic_code = None
         self.bluebus_error_status = None
@@ -436,6 +529,7 @@ class FakeCoordinator:
         self.event_battery_level = None
         self.event_battery_device_type = None
         self.event_history = deque(maxlen=32)
+        self.motion_trace = SimpleNamespace(traces=deque(maxlen=5))
         self.interface_log_snapshot = None
         self.access_group_snapshot = None
         self.last_administration_operation = None
@@ -466,6 +560,16 @@ class FakeCoordinator:
     def position_simulation_speed_percent_per_second(self) -> float | None:
         """Return active simulated movement speed."""
         return None
+
+    @property
+    def observed_position_speed_percent_per_second(self) -> dict[str, float]:
+        """Return no learned movement speed for the fake coordinator."""
+        return {}
+
+    @property
+    def rejected_t4_actions(self) -> tuple[str, ...]:
+        """Return no runtime action rejections for the fake coordinator."""
+        return ()
 
     @property
     def state_source(self) -> str:
@@ -527,6 +631,10 @@ class FakeCoordinator:
     async def async_refresh_interface_logs(self) -> None:
         """Record a bounded log refresh."""
         self.calls.append(("refresh_logs", None))
+
+    async def async_refresh_controller_history(self, *, raise_errors: bool = False) -> None:
+        """Record a controller history refresh."""
+        self.calls.append(("refresh_controller_history", None))
 
     async def async_refresh_access_groups(self) -> None:
         """Record a group refresh."""

@@ -39,6 +39,8 @@ class DmpResponse:
     operation: int | None = None
     value_type: int | None = None
     value: bytes | None = None
+    sequence: int | None = None
+    finished: bool = True
 
     def as_dict(self) -> dict[str, Any]:
         """Return the legacy dictionary representation."""
@@ -63,13 +65,18 @@ def build_dmp_read_frame(
     group: int,
     parameter: int,
     index: int | None = None,
+    *,
+    flags: int = 0x99,
+    index_size: int = 1,
 ) -> bytes:
-    """Build a DMP register read frame."""
-    args = [group, parameter, 0x99, 0x00]
+    """Build a DMP register read frame (flags 0x99 = GET, 0x89 = INFO)."""
+    args = [group, parameter, flags, 0x00]
     if index is None:
         args.append(0x00)
     else:
-        args.extend([0x01, index])
+        if not 1 <= index_size <= 3 or not 0 <= index < 1 << (index_size * 8):
+            raise ValueError("index does not fit the INFO index width")
+        args.extend([index_size, *index.to_bytes(index_size, "big")])
     sublen = len(args) + 1
     marker = 0xC9 ^ sublen ^ daddr ^ dendpoint
     body = [
@@ -130,11 +137,10 @@ def decode_dmp_response(plain: bytes) -> DmpResponse:
     group = plain[9]
     parameter = plain[10]
     operation = plain[11]
-    if plain[11] == 0x19 and len(plain) >= 15:
-        value_len = plain[12]
+    if plain[11] & 0xFE in (0x18, 0x08) and len(plain) >= 16:  # GET or INFO reply
         value_type = plain[13]
-        value = plain[14 : 14 + value_len]
-        if len(value) == value_len:
+        value = plain[14:-2]
+        if plain[1] == len(plain) - 3 and plain[-1] == plain[1]:
             return DmpResponse(
                 plain_hex=plain_hex,
                 group=group,
@@ -142,6 +148,8 @@ def decode_dmp_response(plain: bytes) -> DmpResponse:
                 operation=operation,
                 value_type=value_type,
                 value=value,
+                sequence=plain[12],
+                finished=bool(plain[11] & 1),
             )
     return DmpResponse(
         plain_hex=plain_hex,

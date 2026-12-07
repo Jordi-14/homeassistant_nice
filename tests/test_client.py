@@ -18,6 +18,7 @@ from custom_components.nice_bidiwifi.client import (
     NiceBidiCredentials,
     NiceBidiDeviceInfo,
     NiceBidiStatus,
+    NiceReadPreemptedError,
     _frame,
     _make_context,
     _random_t4_key,
@@ -33,11 +34,20 @@ from custom_components.nice_bidiwifi.client import (
     parse_dmp_response,
     parse_info_xml,
 )
+from custom_components.nice_bidiwifi.protocol.t4.codec import dmp_checksum
+from custom_components.nice_bidiwifi.protocol.t4.dmp import DmpResponse
+from custom_components.nice_bidiwifi.protocol.t4.status import (
+    CONTROLLER_ERROR_BITS,
+    status_from_dmp_registers,
+)
+from tests.conftest import make_device_info, make_status
 
 
 def _dmp_response(group: int, parameter: int, value: bytes) -> bytes:
-    body = bytes([0x55, 0x0D, 0x00, 0x03, 0x50, 0x91, 0x08, 0x08, 0x00, group, parameter, 0x19, len(value), 0x02])
-    return body + value + bytes([0x0D])
+    header = [0x50, 0x91, 0x00, 0x03, 0x08, len(value) + 6]
+    payload = [group, parameter, 0x19, len(value), 0x00, *value]
+    body = [*header, dmp_checksum(*header), *payload, dmp_checksum(*payload)]
+    return bytes([0x55, len(body), *body, len(body)])
 
 
 def _encrypted_t4_event(plain: bytes) -> bytes:
@@ -236,8 +246,64 @@ def test_read_status_combines_registers_into_status() -> None:
     assert status.limit_closed is True
     assert status.limit_open is True
     assert status.diagnostics_io_byte == 3
-    assert status.obstacle is True
-    assert status.last_stop_reason == "obstacle_by_encoder"
+    assert status.obstacle is None
+
+
+def _dmp_registers(**values: bytes) -> dict:
+    return {
+        f"04/{key[1:]}": DmpResponse("", 0x04, int(key[1:], 16), value=value)
+        for key, value in values.items()
+    }
+
+
+@pytest.mark.parametrize(
+    ("io_byte", "limit_open", "limit_closed"), [(1, True, False), (2, False, True)]
+)
+def test_status_from_dmp_registers_decodes_limits(
+    io_byte, limit_open, limit_closed
+) -> None:
+    """Test 04/D1 byte 2 bit 0 is open and bit 1 is closed."""
+    status = status_from_dmp_registers(_dmp_registers(rD1=bytes([0, 0, io_byte])))
+
+    assert status.limit_open is limit_open
+    assert status.limit_closed is limit_closed
+
+
+@pytest.mark.parametrize(
+    ("d2_bytes", "voltage", "temperature"),
+    [
+        ({8: 0x00, 9: 0x20, 15: 0x33}, 32, 42),
+        ({8: 0x01, 9: 0x00, 15: 0x33}, 256, 42),
+        ({8: 0xFF, 9: 0x01, 14: 0xFF, 15: 0x33}, None, None),
+        ({8: 0x00, 9: 0x20, 14: 0x01, 15: 0x00}, 32, 256 - 9),
+        ({8: 0x00, 9: 0x22, 14: 0xFF, 15: 0xFB}, 34, -5 - 9),  # frost: signed
+        ({8: 0x00, 9: 0x22, 14: 0xFF, 15: 0xCE}, 34, -50 - 9),
+        ({8: 0x00, 9: 0x22, 14: 0xFF, 15: 0xCD}, 34, None),  # below -50: not a temperature
+        ({8: 0x00, 9: 0x22, 14: 0xFF, 15: 0xFF}, 34, None),  # FF FF filler, not -1
+        ({8: 0x00, 9: 0x22, 14: 0x80, 15: 0x00}, 34, None),  # 80 00 filler
+    ],
+)
+def test_status_from_dmp_registers_decodes_diagnostic_parameters(
+    d2_bytes, voltage, temperature
+) -> None:
+    """Test 04/D2 big-endian voltage and 'not available' markers."""
+    data = bytearray(20)
+    for offset, value in d2_bytes.items():
+        data[offset] = value
+    status = status_from_dmp_registers(_dmp_registers(rD2=bytes(data)))
+
+    assert status.service_voltage == voltage
+    assert status.motor_temperature == temperature
+
+
+def test_status_from_dmp_registers_does_not_derive_obstacle_from_d0() -> None:
+    """Test 04/D0 is a device table, not a stop reason."""
+    assert status_from_dmp_registers(_dmp_registers(rD0=b"\x01")).obstacle is None
+
+
+def test_status_from_dmp_registers_ignores_d4_for_maneuver_count() -> None:
+    """Test 04/D4 is inverter diagnostics, not a maneuver counter."""
+    assert status_from_dmp_registers(_dmp_registers(rD4=b"\x00\x05")).total_maneuver_count is None
 
 
 @pytest.mark.parametrize("status_byte", [0x10, 0x11, 0x12])
@@ -423,6 +489,7 @@ def test_read_nhk_status_parses_status_response() -> None:
             body="",
             *,
             post_response_listen_seconds=0.0,
+            interrupt=None,
         ):
             assert request_type == "STATUS"
             return [
@@ -459,6 +526,7 @@ def test_read_nhk_status_accepts_unknown_door_status() -> None:
             body="",
             *,
             post_response_listen_seconds=0.0,
+            interrupt=None,
         ):
             assert request_type == "STATUS"
             return [
@@ -494,6 +562,7 @@ def test_read_nhk_status_accepts_change_event_frame() -> None:
             body="",
             *,
             post_response_listen_seconds=0.0,
+            interrupt=None,
         ):
             return [
                 STX
@@ -523,6 +592,7 @@ def test_read_nhk_status_parses_cuwifi_instant_position_event() -> None:
             body="",
             *,
             post_response_listen_seconds=0.0,
+            interrupt=None,
         ):
             assert request_type == "STATUS"
             assert post_response_listen_seconds > 0
@@ -560,6 +630,7 @@ def test_read_nhk_status_parses_rba4r10_raw_live_position_event() -> None:
             body="",
             *,
             post_response_listen_seconds=0.0,
+            interrupt=None,
         ):
             assert request_type == "STATUS"
             assert post_response_listen_seconds > 0
@@ -596,6 +667,7 @@ def test_read_nhk_status_scales_low_rba4r10_raw_position_as_raw_not_percent() ->
             body="",
             *,
             post_response_listen_seconds=0.0,
+            interrupt=None,
         ):
             return [
                 STX
@@ -629,6 +701,7 @@ def test_read_nhk_status_keeps_moving_state_for_intermediate_cuwifi_stopped_posi
             body="",
             *,
             post_response_listen_seconds=0.0,
+            interrupt=None,
         ):
             return [
                 STX
@@ -665,6 +738,7 @@ def test_read_nhk_status_does_not_invent_state_from_cuwifi_position_event() -> N
             body="",
             *,
             post_response_listen_seconds=0.0,
+            interrupt=None,
         ):
             return [
                 STX
@@ -697,6 +771,7 @@ def test_read_nhk_status_uses_cuwifi_t4_endpoint_state_without_position() -> Non
             body="",
             *,
             post_response_listen_seconds=0.0,
+            interrupt=None,
         ):
             return [
                 STX
@@ -733,6 +808,7 @@ def test_read_nhk_status_ignores_out_of_range_cuwifi_position_event() -> None:
             body="",
             *,
             post_response_listen_seconds=0.0,
+            interrupt=None,
         ):
             return [
                 STX
@@ -924,6 +1000,52 @@ def test_test_connection_falls_back_to_info_when_dmp_status_is_unsupported() -> 
     assert client.info_reads == 1
 
 
+def test_test_connection_accepts_code_5_only_with_working_nhk_status() -> None:
+    """Code 5 is compatible only when INFO and NHK status confirm the fallback."""
+
+    class NhkStatusClient(NiceBidiClient):
+        def read_status(self):
+            raise NiceBidiConnectionError(
+                '<Response><Error><Code>5</Code></Error></Response>'
+            )
+
+        def read_info(self):
+            return make_device_info(nhk_status=True)
+
+        def read_nhk_status(self):
+            return make_status(state="closed", position=None)
+
+    client = NhkStatusClient(
+        "192.0.2.10",
+        443,
+        NiceBidiCredentials("user", "AA" * 32, "AA:BB:CC:DD:EE:FF"),
+    )
+
+    assert client.test_connection().state == "closed"
+
+
+def test_test_connection_rejects_code_5_without_nhk_status() -> None:
+    """Code 5 is not treated as command-only or globally harmless."""
+
+    class UnsupportedClient(NiceBidiClient):
+        def read_status(self):
+            raise NiceBidiConnectionError(
+                '<Response><Error><Code>5</Code></Error></Response>'
+            )
+
+        def read_info(self):
+            return make_device_info(nhk_status=False)
+
+    client = UnsupportedClient(
+        "192.0.2.10",
+        443,
+        NiceBidiCredentials("user", "AA" * 32, "AA:BB:CC:DD:EE:FF"),
+    )
+
+    with pytest.raises(NiceBidiConnectionError, match="<Code>5</Code>"):
+        client.test_connection()
+
+
 def test_run_with_reconnect_retries_once(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test reconnect loop behavior."""
     client = _client()
@@ -948,6 +1070,37 @@ def test_run_with_reconnect_retries_once(monkeypatch: pytest.MonkeyPatch) -> Non
     assert client._run_with_reconnect(operation) == "ok"
     assert ensure_calls == 2
     assert client.reconnect_count == 1
+
+
+@pytest.mark.parametrize("runner", ["_run_with_reconnect", "_run_command_once"])
+def test_unsupported_request_keeps_the_session(
+    monkeypatch: pytest.MonkeyPatch,
+    runner: str,
+) -> None:
+    """Code 14 is an answer on a working session, not a reason to reconnect."""
+    client = _client()
+    closes = 0
+    calls = 0
+
+    def close() -> None:
+        nonlocal closes
+        closes += 1
+
+    def operation() -> None:
+        nonlocal calls
+        calls += 1
+        raise NiceBidiConnectionError("<Error><Code>14</Code></Error> (type=T4_REQUEST)")
+
+    monkeypatch.setattr(client, "_ensure_connected_locked", lambda: None)
+    monkeypatch.setattr(client, "_close_locked", close)
+    monkeypatch.setattr("custom_components.nice_bidiwifi.client.time.sleep", lambda seconds: None)
+
+    with pytest.raises(NiceBidiConnectionError, match="<Code>14</Code>"):
+        getattr(client, runner)(operation)
+
+    assert calls == 1
+    assert closes == 0
+    assert client.reconnect_count == 0
 
 
 def test_command_runner_never_replays_ambiguous_write(
@@ -978,10 +1131,206 @@ def test_command_runner_never_replays_ambiguous_write(
     assert closes == 1
 
 
+def test_preemptible_status_read_yields_between_registers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A poll stops before its next register once a command is waiting."""
+    requested: list[tuple[int, int]] = []
+    command_waiting = False
+    closes = 0
+
+    class StatusClient(NiceBidiClient):
+        def _t4_request_locked(self, protocol, plain_payload, daddr, dendpoint, tout_ms):
+            nonlocal command_waiting
+            key = (plain_payload[9], plain_payload[10])
+            requested.append(key)
+            command_waiting = True
+            return b"<Response />", [_dmp_response(*key, b"\x02")]
+
+    client = StatusClient(
+        "192.0.2.10",
+        443,
+        NiceBidiCredentials("user", "AA" * 32, "AA:BB:CC:DD:EE:FF"),
+        should_yield=lambda: command_waiting,
+    )
+    monkeypatch.setattr(client, "_ensure_connected_locked", lambda: None)
+
+    def close() -> None:
+        nonlocal closes
+        closes += 1
+
+    monkeypatch.setattr(client, "_close_locked", close)
+
+    with pytest.raises(NiceReadPreemptedError):
+        client.read_status(include_extended=True, preemptible=True)
+
+    assert requested == [(0x04, 0x01)]
+    assert closes == 0
+    assert client.reconnect_count == 0
+
+
+def test_non_preemptible_status_read_ignores_waiting_commands(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Calibration and target watchers keep complete reads."""
+    requested: list[tuple[int, int]] = []
+
+    class StatusClient(NiceBidiClient):
+        def _t4_request_locked(self, protocol, plain_payload, daddr, dendpoint, tout_ms):
+            key = (plain_payload[9], plain_payload[10])
+            requested.append(key)
+            return b"<Response />", [_dmp_response(*key, b"\x02")]
+
+    client = StatusClient(
+        "192.0.2.10",
+        443,
+        NiceBidiCredentials("user", "AA" * 32, "AA:BB:CC:DD:EE:FF"),
+        should_yield=lambda: True,
+    )
+    monkeypatch.setattr(client, "_ensure_connected_locked", lambda: None)
+
+    client.read_status()
+
+    assert len(requested) == 4
+
+
+class _Transport:
+    connected = True
+
+    def close(self) -> None:
+        self.connected = False
+
+
+class _Dispatcher:
+    def __init__(self, failure: Exception | None) -> None:
+        self.failure = failure
+
+    def close(self) -> None:
+        pass
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected_opens"),
+    [(OSError("socket closed by peer"), 1), (None, 0)],
+)
+def test_command_reconnects_only_when_reader_already_failed(
+    monkeypatch: pytest.MonkeyPatch,
+    failure: Exception | None,
+    expected_opens: int,
+) -> None:
+    """A dead session is replaced before the command is sent, never after."""
+    client = _client()
+    client._transport = _Transport()
+    client._dispatcher = _Dispatcher(failure)
+    client._session_key = b"session"
+    opens = 0
+    sent: list[str] = []
+
+    def open_session() -> None:
+        nonlocal opens
+        opens += 1
+
+    monkeypatch.setattr(client, "_open_locked", open_session)
+    monkeypatch.setattr(
+        client,
+        "_connect_locked",
+        lambda: setattr(client, "_session_key", b"new-session"),
+    )
+    monkeypatch.setattr(client, "_send_action_locked", sent.append)
+
+    client.send_action("open")
+
+    assert opens == expected_opens
+    assert sent == ["open"]
+
+
+@pytest.mark.parametrize("preemptible", [True, False])
+def test_nhk_status_read_yields_only_when_preemptible(preemptible: bool) -> None:
+    """Only the background poll gives up its STATUS window to a command."""
+    interrupts: list[object] = []
+
+    class NhkStatusClient(NiceBidiClient):
+        def _signed_exchange_frames_locked(
+            self,
+            request_type,
+            body="",
+            *,
+            post_response_listen_seconds=0.0,
+            interrupt=None,
+        ):
+            interrupts.append(interrupt)
+            return [
+                STX
+                + b'<Response type="STATUS" id="513"><Devices><Device id="1"><Properties>'
+                + b"<DoorStatus>closing</DoorStatus>"
+                + b"</Properties></Device></Devices></Response>"
+                + ETX
+            ]
+
+    client = NhkStatusClient(
+        "192.0.2.10",
+        443,
+        NiceBidiCredentials("user", "AA" * 32, "AA:BB:CC:DD:EE:FF"),
+        should_yield=lambda: True,
+    )
+
+    if preemptible:
+        with pytest.raises(NiceReadPreemptedError):
+            client._read_nhk_status_locked(preemptible=True)
+        assert interrupts[0] is not None and interrupts[0]() is True
+    else:
+        assert client._read_nhk_status_locked().state == "closing"
+        assert interrupts == [None]
+
+
+def test_dmp_info_read_yields_before_sending() -> None:
+    """Review of #58: a preemptible INFO read sends nothing while a command waits."""
+    sent = []
+
+    class InfoClient(NiceBidiClient):
+        def _t4_request_locked(self, *args, **kwargs):
+            sent.append(args)
+            return b"", []
+
+    client = InfoClient(
+        "192.0.2.10",
+        443,
+        NiceBidiCredentials("user", "AA" * 32, "AA:BB:CC:DD:EE:FF"),
+        should_yield=lambda: True,
+    )
+
+    with pytest.raises(NiceReadPreemptedError):
+        client._read_dmp_info_locked(0x04, 0x86, preemptible=True)
+    assert sent == []
+    assert client._read_dmp_info_locked(0x04, 0x86) is None
+    assert len(sent) == 1
+
+
 def test_send_action_rejects_invalid_action() -> None:
     """Test action validation."""
     with pytest.raises(ValueError, match="action must be open"):
         _client().send_action("toggle")
+
+
+def test_send_t4_action_uses_the_nhk_t4action_service() -> None:
+    """IT4WIFI: T4 actions go as CHANGE <T4Action>, base64 of the 3-digit hex code (MyNice Welcome)."""
+    bodies = []
+
+    class ActionClient(NiceBidiClient):
+        def _signed_exchange_locked(self, request_type, body=""):
+            assert request_type == "CHANGE"
+            bodies.append(body)
+            return STX + b'<Response type="CHANGE"></Response>' + ETX
+
+    client = ActionClient("192.0.2.10", 443, NiceBidiCredentials("user", "AA" * 32, "AA:BB:CC:DD:EE:FF"))
+
+    client._send_t4_action_locked("partial_open_1")
+    client._send_t4_action_locked("apartment_step_step")
+
+    assert "<Services>\r\n<T4Action>MDA1</T4Action>\r\n</Services>" in bodies[0]  # "005"
+    assert "<T4Action>MDBi</T4Action>" in bodies[1]  # "00b"
+    with pytest.raises(ValueError, match="action must be one of"):
+        client.send_t4_action("open")
 
 
 def test_send_action_locked_raises_on_error_response() -> None:
@@ -1115,3 +1464,218 @@ def test_status_reports_moving_states() -> None:
     """Test status movement helper."""
     assert NiceBidiStatus("opening", 10, 100, 0, 1000, {}).is_moving
     assert not NiceBidiStatus("open", 100, 1000, 0, 1000, {}).is_moving
+
+
+def test_reconnect_count_does_not_wait_for_the_session_lock() -> None:
+    """Sensors read this on the event loop during long network operations."""
+    import threading
+
+    client = _client()
+    held = threading.Event()
+    release = threading.Event()
+
+    def hold_lock() -> None:
+        with client._lock:
+            held.set()
+            release.wait(timeout=5.0)
+
+    holder = threading.Thread(target=hold_lock)
+    holder.start()
+    held.wait(timeout=2.0)
+    reader_done = threading.Event()
+    result: list[int] = []
+    reader = threading.Thread(
+        target=lambda: (result.append(client.reconnect_count), reader_done.set())
+    )
+    reader.start()
+    try:
+        assert reader_done.wait(timeout=1.0)
+        assert result == [0]
+    finally:
+        release.set()
+        holder.join(timeout=2.0)
+        reader.join(timeout=2.0)
+
+
+NO_ERRORS = dict.fromkeys(CONTROLLER_ERROR_BITS, False)
+
+
+@pytest.mark.parametrize(
+    ("d1", "errors"),
+    [
+        ("0100400008040000000000020100", NO_ERRORS),
+        ("0100400008040000000003020100", {**NO_ERRORS, "positions": True, "bluebus": True}),
+        ("01004000", None),
+    ],
+)
+def test_status_from_dmp_registers_decodes_controller_errors(d1, errors) -> None:
+    """Test 04/D1 byte 10 error bits (first row: our controller, no errors)."""
+    status = status_from_dmp_registers(_dmp_registers(rD1=bytes.fromhex(d1)))
+
+    assert status.controller_errors == errors
+
+
+def test_status_from_dmp_registers_decodes_settings_probed_on_robusr10() -> None:
+    """Test the extra setting registers with the values read from a ROBUSR10."""
+    status = status_from_dmp_registers(
+        _dmp_registers(
+            r24=b"\x01\xf4",
+            r25=b"\x01\xf4",
+            r45=b"\x14",
+            r46=b"\x14",
+            r51=b"\x05",
+            r52=b"\x01",
+            r5B=b"\x3c",
+            r61=b"\x02",
+            r8D=b"\x3c",
+            r8E=b"\x31",
+            r95=b"\x03",
+            r99=b"\x03",
+            r9A=b"\x00",
+            rA2=b"\x01",
+            rB0=b"\x05",
+        )
+    )
+
+    assert (status.opening_slowdown_position, status.closing_slowdown_position) == (500, 500)
+    assert (status.opening_slowdown_speed, status.closing_slowdown_speed) == (20, 20)
+    assert status.output_1_function == "flashing_light"
+    assert status.output_2_function == "gate_open_indicator"
+    assert status.courtesy_light_time == 60
+    assert status.step_step_mode == "open_stop_close_open"
+    assert (status.standby_time, status.standby_mode) == (60, "safety_devices")
+    assert (status.pre_flash_open_time, status.pre_flash_close_time) == (3, 3)
+    assert status.automation_blocked is False
+    assert status.slowdown is True
+    assert status.maintenance_mode == "automatic"
+
+
+def test_status_from_dmp_registers_decodes_input_functions_of_robusr10() -> None:
+    """Test the input functions read from a ROBUSR10 (factory: step-by-step, open, close, emergency stop)."""
+    status = status_from_dmp_registers(
+        _dmp_registers(r71=b"\x01", r72=b"\x03", r73=b"\x04", r74=b"\x27")
+    )
+
+    assert (
+        status.input_1_function,
+        status.input_2_function,
+        status.input_3_function,
+        status.input_4_function,
+    ) == ("step_by_step", "open", "close", "emergency_stop")
+    assert (status.input_1, status.input_4) == (True, True)
+
+
+def test_status_from_dmp_registers_decodes_command_modes_of_robusr10() -> None:
+    """Test the command modes, raw times and flags read from a ROBUSR10."""
+    status = status_from_dmp_registers(
+        _dmp_registers(
+            r62=b"\x02", r63=b"\x09", r64=b"\x0e", r65=b"\x15", r68=b"\x13", r69=b"\x13",
+            r6A=b"\x14", r6B=b"\x18", r6C=b"\x18", r78=b"\x19", r79=b"\x19",
+            r5A=b"\x14", r5C=b"\x14", r90=b"\x00", r91=b"\x14", r98=b"\x00",
+        )
+    )
+
+    assert status.partial_open_mode == "open_stop_close_open"
+    assert (status.open_mode, status.close_mode, status.stop_mode) == ("open_stop_open", "close_stop_close", "stop")
+    assert (status.photo_closing_reaction, status.photo_opening_reaction) == ("reverse", "reverse")
+    assert status.photo_3_reaction == "stop_movement"
+    assert (status.alt_opening_reaction, status.alt_closing_reaction) == ("alt_and_short_reverse",) * 2
+    assert (status.obstacle_opening_reaction, status.obstacle_closing_reaction) == ("alt_and_reverse",) * 2
+    assert (status.electric_lock_time, status.suction_cup_time, status.starting_torque_time) == (20, 20, 20)
+    assert (status.starting_torque, status.slave_mode) == (False, False)
+
+
+def test_status_from_dmp_registers_names_unknown_option_codes() -> None:
+    """Test an option code missing from the app enums stays visible."""
+    status = status_from_dmp_registers(_dmp_registers(r61=b"\x40"))
+
+    assert status.step_step_mode == "code_64"
+    assert status.output_1_function is None
+
+
+def test_status_from_dmp_registers_decodes_bluebus_devices() -> None:
+    """Test 04/D0 is decoded into installed BlueBus devices."""
+    sample = bytes.fromhex("11008100000000000000007f000000000000000100c00000000000")
+    status = status_from_dmp_registers(_dmp_registers(rD0=sample))
+
+    assert status.bluebus_devices == {"photo": "on"}
+
+
+def test_status_from_dmp_registers_decodes_last_maneuvers() -> None:
+    """Test 04/DA is decoded into 8 maneuver outcomes."""
+    status = status_from_dmp_registers(_dmp_registers(rDA=bytes([0, 3, 0, 0, 0, 0, 0, 0])))
+
+    assert status.last_maneuvers == ("ok", "obstacle_detected") + ("ok",) * 6
+
+
+def test_oxi_identity_comes_from_std_group_00() -> None:
+    """OXI replies seen on 2026-11-15: STD group 00 has the identity, group 0A answers 0xFD (no value)."""
+    registers = {
+        "00/09@00.0A": DmpResponse("", 0x00, 0x09, value=b"OXIBD group"),
+        "00/0A@00.0A": DmpResponse("", 0x00, 0x0A, value=b"672B"),
+        "00/0B@00.0A": DmpResponse("", 0x00, 0x0B, value=b"BK00H"),
+        "00/0C@00.0A": DmpResponse("", 0x00, 0x0C, value=b"Radio"),
+        "0A/00@00.0A": DmpResponse("", 0x0A, 0x00, value=b"\x01"),
+        "0A/41@00.0A": DmpResponse("", 0x0A, 0x41, value=b"\x5f"),
+    }
+    status = status_from_dmp_registers(registers)
+
+    assert status.oxi_detected is True
+    assert (status.oxi_product, status.oxi_hardware_version) == ("OXIBD group", "672B")
+    assert (status.oxi_firmware_version, status.oxi_description) == ("BK00H", "Radio")
+    assert status.oxi_receiver_type == "oxi"
+    assert status.oxi_coding_type == "flor"  # 0x5F: bit 7 clear (defined), bit 5 clear
+    assert status_from_dmp_registers({}).oxi_detected is False
+    for raw, coding in ((b"\xff", None), (b"\x6f", "flo"), (b"\x3f", "hcs")):
+        reply = {"0A/41@00.0A": DmpResponse("", 0x0A, 0x41, value=raw)}
+        assert status_from_dmp_registers(reply).oxi_coding_type == coding
+
+
+def test_late_info_reply_is_not_a_register_value() -> None:
+    """Review of #58: an INFO reply (op 0x09) that arrives with a GET must not become the value."""
+
+    class LateInfoClient(NiceBidiClient):
+        def _t4_request_locked(self, protocol, plain_payload, daddr, dendpoint, tout_ms):
+            info = bytearray(_dmp_response(0x04, 0x81, bytes.fromhex("01001101006401")))
+            info[11] = 0x09
+            return b"<Response />", [_dmp_response(0x04, 0x81, b"\x1e"), bytes(info)]
+
+    client = LateInfoClient(
+        "192.0.2.10", 443, NiceBidiCredentials("user", "AA" * 32, "AA:BB:CC:DD:EE:FF")
+    )
+    registers: dict = {}
+    client._read_dmp_register_locked(registers, 0x00, 0x03, 0x04, 0x81, required=False)
+
+    assert registers["04/81"].value == b"\x1e"
+
+
+def test_indexed_read_rejects_a_reply_for_another_element() -> None:
+    """Review of #61: a late reply of element 1 must not be taken as element 2."""
+
+    class LateClient(NiceBidiClient):
+        def _t4_request_locked(self, protocol, plain_payload, daddr, dendpoint, tout_ms):
+            return b"<Response />", [_dmp_response(0x04, 0x03, bytes.fromhex("0152424133"))]
+
+    client = LateClient(
+        "192.0.2.10", 443, NiceBidiCredentials("user", "AA" * 32, "AA:BB:CC:DD:EE:FF")
+    )
+
+    assert client._read_dmp_indexed_locked(0x04, 0x03, 2) is None
+    assert client._read_dmp_indexed_locked(0x04, 0x03, 1) == bytes.fromhex("0152424133")
+
+
+def test_indexed_read_skips_a_late_element_before_the_requested_one() -> None:
+    """Review of #61: a late element 1 reply followed by element 2 must still return element 2."""
+
+    class LateThenRightClient(NiceBidiClient):
+        def _t4_request_locked(self, protocol, plain_payload, daddr, dendpoint, tout_ms):
+            return b"<Response />", [
+                _dmp_response(0x04, 0x03, bytes.fromhex("0152424133")),
+                _dmp_response(0x04, 0x03, bytes.fromhex("02464730316800")),
+            ]
+
+    client = LateThenRightClient(
+        "192.0.2.10", 443, NiceBidiCredentials("user", "AA" * 32, "AA:BB:CC:DD:EE:FF")
+    )
+
+    assert client._read_dmp_indexed_locked(0x04, 0x03, 2) == bytes.fromhex("02464730316800")

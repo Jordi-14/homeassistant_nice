@@ -13,6 +13,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .configuration import legacy_parameter_value
 from .calibration_constants import CALIBRATION_STATE_RUNNING
 from .client import NiceBidiStatus
 from .coordinator import NiceBidiDataUpdateCoordinator
@@ -22,6 +23,8 @@ from .entities.factory import (
     build_described_entities,
 )
 from .entity import NiceCoordinatorEntity
+from .entities.configuration import setup_configuration_controls
+from .protocol.t4.info import DmpInfo
 from .runtime import get_coordinator
 from .protocol.t4.settings import (
     ALWAYS_CLOSE_MODE,
@@ -225,7 +228,7 @@ NUMBERS: tuple[NiceBidiNumberEntityDescription, ...] = (
         entity_registry_visible_default=False,
         icon="mdi:wrench-clock",
         native_min_value=0,
-        native_max_value=65535,
+        native_max_value=0xFFFFFFFE,  # INFO 04/B1 max
         native_step=1,
         mode=NumberMode.BOX,
         setting=MAINTENANCE_THRESHOLD,
@@ -241,6 +244,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up numbers from a config entry."""
     coordinator = get_coordinator(entry)
+    setup_configuration_controls(coordinator, entry, 'number', async_add_entities)
     async_add_entities(
         build_described_entities(
             coordinator,
@@ -287,6 +291,7 @@ class NiceBidiNumber(NiceCoordinatorEntity, NumberEntity):
             and not self._disabled_for_device()
             and not status.is_moving
             and self.native_value is not None
+            and (not hasattr(self.coordinator,"access") or str(self.coordinator.access.role)=="admin")
         )
 
     @property
@@ -295,18 +300,60 @@ class NiceBidiNumber(NiceCoordinatorEntity, NumberEntity):
         status = self.coordinator.data
         if status is None:
             return None
-        return self.entity_description.value_fn(status)
+        return legacy_parameter_value(self.coordinator, self.entity_description.setting, self.entity_description.value_fn(status))
 
     @property
-    def native_max_value(self) -> float:
-        """Return the dynamic maximum value when the controller reports one."""
+    def _info(self) -> DmpInfo | None:
+        """Return the controller's INFO for this setting, if it was read."""
+        return self.coordinator.setting_info.get(self.entity_description.setting.key)
+
+    def _limits(self) -> tuple[float, float]:
+        """Return (min, max): static limits, the dynamic maximum, then the controller's INFO."""
+        low = self.entity_description.native_min_value or 0
+        high = self.entity_description.native_max_value or 0
         dynamic_max_fn = self.entity_description.dynamic_max_fn
         status = self.coordinator.data
         if dynamic_max_fn is not None and status is not None:
             dynamic_max = dynamic_max_fn(status)
             if dynamic_max is not None:
-                return dynamic_max
-        return self.entity_description.native_max_value or 0
+                high = dynamic_max
+        info = self._info
+        if info is None:
+            return low, high
+        values = info.options or (
+            (info.minimum, info.maximum)
+            if info.minimum is not None and info.maximum is not None
+            else ()
+        )
+        if not values:
+            return low, high
+        info_low, info_high = max(low, min(values)), min(high, max(values))
+        # INFO that contradicts the other limits is ignored, never an empty range
+        return (info_low, info_high) if info_low <= info_high else (low, high)
+
+    @property
+    def native_min_value(self) -> float:
+        """Return the static minimum, raised to the controller's minimum or lowest option."""
+        return self._limits()[0]
+
+    @property
+    def native_max_value(self) -> float:
+        """Return the static or dynamic maximum, lowered to the controller's maximum or option."""
+        return self._limits()[1]
+
+    @property
+    def extra_state_attributes(self) -> dict[str, list[int]] | None:
+        """Return the option codes the controller accepts, when it lists them."""
+        info = self._info
+        return {"allowed_values": list(info.options)} if info and info.options else None
+
+    @property
+    def native_step(self) -> float:
+        """Present the controller's verified integer step used by backend validation."""
+        info = self._info
+        if info is not None and not info.options and info.step is not None and info.step > 0:
+            return info.step
+        return self.entity_description.native_step or 1
 
     async def async_set_native_value(self, value: float) -> None:
         """Write the BusT4 number value."""
@@ -314,11 +361,18 @@ class NiceBidiNumber(NiceCoordinatorEntity, NumberEntity):
             raise HomeAssistantError(
                 f"{self.entity_description.name} is disabled for this controller model"
             )
-        int_value = int(round(value))
+        int_value = int(value)
+        if isinstance(value, bool) or int_value != value:
+            raise ValueError("Setting value must be a whole number")
         min_value = self.native_min_value
         max_value = self.native_max_value
         if int_value < min_value or int_value > max_value:
             raise ValueError(f"{self.entity_description.name} must be between {min_value} and {max_value}")
+        info = self._info
+        if info and info.options and int_value not in info.options:
+            raise ValueError(
+                f"{self.entity_description.name} must be one of {list(info.options)}"
+            )
         await self.coordinator.async_write_setting(
             self.entity_description.setting,
             int_value,

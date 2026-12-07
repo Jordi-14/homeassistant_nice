@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
@@ -9,13 +10,19 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 
+from .parity import parity_summary, validation_matrix
+from .feature_catalog import GAPS
+from .diagnostic_profiles import diagnostic_profile
 from .const import (
     CONF_CONNECTION_MODE,
+    CONF_LEGACY_LOCAL_TLS,
     CONF_SOURCE_ID,
     CONF_TARGET_MAC,
 )
 from .models.config import ConnectionMode
 from .controllers.administration import ADMINISTRATION_HISTORY_LIMIT
+from .protocol.t4.enums import EVT_ERROR
+from .protocol.t4.replies import DMP_ERRORS
 from .protocol.nhk.administration import (
     LOG_EVENTS_PER_SCOPE,
     MAX_ADMINISTRATION_XML_BYTES,
@@ -28,6 +35,7 @@ from .redaction import (
     allowed_config_diagnostics,
     bounded_protocol_observations,
     configured_secrets,
+    redact_evidence_tree,
     redact_text,
 )
 from .runtime import get_coordinator
@@ -50,6 +58,17 @@ TO_REDACT = {
     "serial_number",
     *SENSITIVE_CONFIG_KEYS,
 }
+
+
+def _command_error_name(result) -> str | None:
+    if result is None or result.error_code is None:
+        return None
+    if result.error_layer == "dmp":
+        try:
+            return DMP_ERRORS.get(int(result.error_code, 16))
+        except ValueError:
+            return None
+    return EVT_ERROR.get(int(result.error_code)) if result.error_code.isdecimal() else None
 
 
 def _capability_diagnostics(capability) -> dict[str, Any]:
@@ -103,7 +122,15 @@ async def async_get_config_entry_diagnostics(
     entry: ConfigEntry,
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
+    if getattr(entry, "runtime_data", None) is None:
+        return {
+            "entry": async_redact_data(allowed_config_diagnostics(entry.data), TO_REDACT),
+            "setup": {"runtime_available": False, "state": str(entry.state)},
+            "evidence_gaps": [asdict(gap) for gap in GAPS],
+        }
     coordinator = get_coordinator(entry)
+    parity_data = await hass.async_add_executor_job(parity_summary)
+    matrix_data = await hass.async_add_executor_job(validation_matrix)
     status = coordinator.data
     device_info = coordinator.device_info
     command_result = getattr(coordinator, "last_command_result", None)
@@ -123,6 +150,13 @@ async def async_get_config_entry_diagnostics(
         ConnectionMode.LOCAL_WITH_CLOUD_FALLBACK.value,
         ConnectionMode.CLOUD_ONLY.value,
     }
+    local_configured = connection_mode in {
+        ConnectionMode.LOCAL_WITH_CLOUD_FALLBACK.value,
+        ConnectionMode.LOCAL_ONLY.value,
+    }
+    legacy_local_tls_enabled = bool(
+        entry.data.get(CONF_LEGACY_LOCAL_TLS, False)
+    )
 
     diagnostics: dict[str, Any] = {
         "entry": allowed_config_diagnostics(entry.data),
@@ -142,6 +176,22 @@ async def async_get_config_entry_diagnostics(
                 ),
                 "compatibility_reason": (
                     RELAY_TLS_COMPATIBILITY_REASON if relay_configured else None
+                ),
+            },
+            "local_tls": {
+                "configured": local_configured,
+                "legacy_compatibility_enabled": (
+                    legacy_local_tls_enabled if local_configured else False
+                ),
+                "legacy_compatibility_active": getattr(
+                    coordinator.client,
+                    "local_tls_legacy_active",
+                    False,
+                ),
+                "cipher_security_level": getattr(
+                    coordinator.client,
+                    "local_tls_cipher_security_level",
+                    None,
                 ),
             },
             "status_polling_supported": coordinator.status_polling_supported,
@@ -182,6 +232,10 @@ async def async_get_config_entry_diagnostics(
             "error_code": (
                 command_result.error_code if command_result is not None else None
             ),
+            "error_layer": command_result.error_layer if command_result is not None else None,
+            "verification": command_result.verification if command_result is not None else None,
+            "details": dict(command_result.details) if command_result is not None else {},
+            "error_name": _command_error_name(command_result),
         },
         "event_stream": {
             "state": coordinator.event_stream_state,
@@ -193,10 +247,26 @@ async def async_get_config_entry_diagnostics(
             ),
             "event_count": coordinator.protocol_event_count,
             "malformed_event_count": coordinator.malformed_protocol_event_count,
+            "diagnostic_reports": coordinator.event_controller.diagnostic_reports.diagnostics(),
+            # LOCAL-DIAGNOSTIC(pr55): abnormal-stop counter; see controllers/events.py:_check_abnormal_stop.
+            "abnormal_stop_count": coordinator.abnormal_stop_count,
+            "controller_limits_changed": coordinator.controller_limits_changed,
+            # LOCAL-DIAGNOSTIC(pr55): last abnormal-stop data; see controllers/events.py:_check_abnormal_stop.
+            "last_abnormal_stop": coordinator.last_abnormal_stop,
+            "controller_event_history": [
+                row.as_dict() for row in coordinator.controller_event_history
+            ],
+            "controller_event_history_error": redact_text(
+                coordinator.controller_event_history_error, secrets
+            ),
             "history_limit": coordinator.event_history.maxlen,
             "history": [event.as_diagnostics() for event in coordinator.event_history],
         },
+        # filled only while debug logging is on: motor load and inputs sampled during the last moves
+        "motion_traces": list(coordinator.motion_trace.traces),
+        "parameters": coordinator.parameters.diagnostics(),
         "status": {
+            "movement_speed_profile": coordinator.movement_speed_profile,
             "state": status.state if status else None,
             "position": status.position if status else None,
             "current_position": status.current_position if status else None,
@@ -212,7 +282,11 @@ async def async_get_config_entry_diagnostics(
             "position_simulation_speed_percent_per_second": (
                 coordinator.position_simulation_speed_percent_per_second
             ),
+            "observed_position_speed_percent_per_second": (
+                coordinator.observed_position_speed_percent_per_second
+            ),
             "is_moving": status.is_moving if status else None,
+            "rejected_t4_actions": coordinator.rejected_t4_actions,
             "protocol_observations": (
                 bounded_protocol_observations(status.registers) if status else {}
             ),
@@ -241,6 +315,10 @@ async def async_get_config_entry_diagnostics(
                 "input_2": status.input_2 if status else None,
                 "input_3": status.input_3 if status else None,
                 "input_4": status.input_4 if status else None,
+                "input_1_function": status.input_1_function if status else None,
+                "input_2_function": status.input_2_function if status else None,
+                "input_3_function": status.input_3_function if status else None,
+                "input_4_function": status.input_4_function if status else None,
                 "auto_close": status.auto_close if status else None,
                 "photo_close": status.photo_close if status else None,
                 "always_close": status.always_close if status else None,
@@ -249,13 +327,14 @@ async def async_get_config_entry_diagnostics(
                 "key_lock": status.key_lock if status else None,
                 "limit_closed": status.limit_closed if status else None,
                 "limit_open": status.limit_open if status else None,
-                "photocell": status.photocell if status else None,
                 "obstacle": status.obstacle if status else None,
-                "last_stop_reason": status.last_stop_reason if status else None,
-                "last_stop_reason_code": status.last_stop_reason_code
-                if status
-                else None,
                 "diagnostics_io_byte": status.diagnostics_io_byte if status else None,
+                "bluebus_devices": status.bluebus_devices if status else None,
+                "last_maneuvers": (
+                    list(status.last_maneuvers)
+                    if status and status.last_maneuvers is not None
+                    else None
+                ),
                 "diagnostics_parameters": status.diagnostics_parameters
                 if status
                 else None,
@@ -264,6 +343,8 @@ async def async_get_config_entry_diagnostics(
                 "oxi_hardware_version": status.oxi_hardware_version if status else None,
                 "oxi_firmware_version": status.oxi_firmware_version if status else None,
                 "oxi_description": status.oxi_description if status else None,
+                "oxi_receiver_type": status.oxi_receiver_type if status else None,
+                "oxi_coding_type": status.oxi_coding_type if status else None,
             },
         },
         "device_info": _device_info_diagnostics(device_info),
@@ -275,7 +356,10 @@ async def async_get_config_entry_diagnostics(
                 "high_level_actions": capabilities.high_level_actions,
                 "readable_status": capabilities.readable_status,
                 "obstruction": capabilities.obstruction,
+                # LOCAL-DIAGNOSTIC(pr55): obstacle seed outcome; see coordinator.py:_set_obstacle_seed.
+                "nhk_obstacle_seed": getattr(coordinator, "nhk_obstacle_seed", None),
                 "t4_allowed_advertised": (capabilities.t4_allowed.advertised),
+                "t4_action_route": "nhk_t4action" if getattr(coordinator, "t4_actions_via_nhk", False) else "dep",
                 "t4_allowed_valid": capabilities.t4_allowed_valid,
                 "t4_allowed_mask": capabilities.t4_allowed_mask,
                 "supported_t4_action_codes": (
@@ -300,6 +384,25 @@ async def async_get_config_entry_diagnostics(
             if capabilities is not None
             else None
         ),
+        "parity_closure": parity_data,
+        "validation_matrix": matrix_data,
+        "ecosystem": coordinator.ecosystem.diagnostics() if hasattr(coordinator, "ecosystem") else {},
+        "installer_lifecycle": coordinator.lifecycle.diagnostics() if hasattr(coordinator, "lifecycle") else {},
+        "access": coordinator.access.diagnostics() if hasattr(coordinator, "access") else {},
+        "session_authentication": coordinator.client.session_diagnostics if hasattr(coordinator.client, "session_diagnostics") else {},
+        "diagnostic_profile": diagnostic_profile(device_info),
+        "diagnostic_screens": coordinator.diagnostic_runtime.report() if hasattr(coordinator, "diagnostic_runtime") else {},
+        "incident_timeline": coordinator.incidents.export() if hasattr(coordinator, "incidents") else {},
+        "controller_configuration": coordinator.configuration.report() if hasattr(coordinator, "configuration") else {},
+        "receiver": coordinator.receiver.report(include_memory=True) if hasattr(coordinator, "receiver") else {},
+        "controller_menu": coordinator.controller_menu.report(include_records=True) if hasattr(coordinator, "controller_menu") else {},
+        "feature_report": getattr(coordinator, "capability_report", {}),
+        "evidence_gaps": [asdict(gap) for gap in GAPS],
+        "observations": coordinator.observations.diagnostics(),
+        "runtime": {
+            "pending_tasks": coordinator.tasks.pending,
+            "scheduler": coordinator.client.scheduler_diagnostics if hasattr(coordinator.client, "scheduler_diagnostics") else None,
+        },
         "calibration": {
             "state": coordinator.calibration_state,
             "quality": coordinator.calibration_quality,
@@ -384,4 +487,4 @@ async def async_get_config_entry_diagnostics(
             ],
         },
     }
-    return async_redact_data(diagnostics, TO_REDACT)
+    return async_redact_data(redact_evidence_tree(diagnostics, secrets), TO_REDACT)

@@ -27,6 +27,54 @@ synthetic endpoint percentages or time-derived position. Once real position
 reporting has been observed, the integration may bridge sparse updates with a
 clearly marked cached or simulated display value.
 
+### Conservative animation between readings
+
+After a command, the percentage waits for the controller to report movement.
+It can then move beyond the latest reported position at 90% of the estimated
+speed for that part of the journey. Opening and closing are learned separately
+in six position bands: 0-10%, 10-20%, 20-50%, 50-80%, 80-90%, and 90-100%.
+Speeds blend continuously between band centers, so a slow startup does not
+limit cruising speed and crossing a band does not cause an abrupt jump.
+
+The learner uses reported positions and their elapsed time, never displayed
+estimates. Duplicate positions, backward readings, very short reply bursts,
+implausible speeds and gaps spanning more than two bands are not used to train
+band speeds. Each movement contributes at most one sample per band, with at
+least two useful intervals and sufficient distance covered. The median of up
+to seven recent movements is used. Established bands reject large outliers;
+an unlearned band can use a provisional estimate from the current movement.
+Until enough data exists, it falls back to the full-travel calibrated speed,
+then the observed directional speed, then the existing 1%/second fallback.
+
+Profiles are saved across restarts separately from calibrated stop thresholds.
+Changing a reported motor-speed setting invalidates only that direction's
+learned speeds. The `movement_speed_profile` cover attribute and diagnostics
+show measured speeds before the 90% margin and the sample count of each band.
+
+Calibration feeds the same learner from its existing movement and target tests,
+even while display animation is disabled. It adds no extra gate movements.
+Completed calibration also saves a profile snapshot for recovery. A scalar
+calibration that changes the position scale discards profiles learned with the
+old scale; subsequent normal movements rebuild them. Existing installations
+can simply learn from normal use without repeating calibration.
+
+The display advances steadily, refreshing every quarter second. A reading
+farther along the movement advances the display immediately. Duplicate readings
+or readings behind the estimate do not move it backwards while the same
+movement continues. The underlying reported position remains unchanged and
+continues to drive position-target calculations. A confirmed stop or direction
+change can reconcile the display with the reported position.
+
+A status poll that started before a newer live update cannot replace its state
+or position. Fresh readings can still report a genuine stop or reversal.
+Position-target calculations prefer the real reported percentage over the
+estimated display value. Calibration measurements and motor settings
+are not changed by the animation margin.
+
+These measures reduce prediction overshoot. They cannot guarantee the gate's
+physical position between messages if it stops unexpectedly or reports an
+incorrect value. The animation remains marked as estimated.
+
 Home Assistant covers do not have a separate visual state for "stopped
 mid-travel". A stopped half-open gate normally appears as open with a
 percentage, for example `Open - 42%`, while both open and close actions remain
@@ -66,13 +114,18 @@ and after it stops.
 ### Live Scalar
 
 Some older controllers, such as the RBA4R10 case from issue #14, expose live T4
-`04/40` values as a raw scalar instead of a direct percent. Earlier beta code
-treated those values as a fixed `0..7000` range. The standardized calibration
-now learns the observed closed/open scalar bounds during full travel and stores
-them in the calibration profile.
+`04/40` values as a raw scalar instead of a direct percent. When the controller
+also supplies usable encoder endpoints, live values use those endpoints so they
+agree with polled encoder positions. This works with encoder calibration or
+without a calibration profile; a new calibration is not required for this
+conversion.
 
-After calibration, incoming raw scalar frames are normalized with the learned
-bounds before they are used for display or set-position timing.
+For controllers without usable encoder endpoints, standardized calibration can
+learn the observed closed/open scalar bounds during full travel. An explicit
+`live_scalar` calibration profile takes priority over encoder endpoints. The
+legacy `0..7000` conversion remains a fallback until usable bounds are known.
+Messages that already contain a percentage are not rescaled. Public protocol
+events and the cover use the same normalized live position.
 
 These older controllers may emit their numeric position only while moving.
 After an integration reload, the cover position can therefore remain unknown

@@ -16,10 +16,16 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import PERCENTAGE, UnitOfElectricPotential, UnitOfTemperature
+from homeassistant.const import (
+    PERCENTAGE,
+    UnitOfElectricPotential,
+    UnitOfTemperature,
+    UnitOfTime,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from .client import NiceBidiStatus
 from .connection import NiceConnectionRoute, NiceRouteState
@@ -29,7 +35,21 @@ from .entities.factory import (
     build_described_entities,
 )
 from .entity import NiceCoordinatorEntity
+from .protocol.t4.info import scaled_value
+from .protocol.t4.bluebus import decode_bluebus_gate
+from .protocol.t4.io import decode_hardware_diagnostic, decode_io_diagnostic
+from .protocol.t4.enums import (
+    AUTOMATION_STATUS_DIAGNOSTICS,
+    AUTOMATION_STATUS_OBSTACLE_CODES,
+    BLUEBUS_DEVICE_STATUS,
+    BLUEBUS_FAULT_STATUSES,
+)
 from .runtime import get_coordinator
+from .entities.access import access_entities
+from .entities.lifecycle import lifecycle_entities
+from .entities.ecosystem import ecosystem_entities
+from .entities.diagnostics import diagnostic_entities
+from .entities.configuration import setup_configuration_sensors
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -45,10 +65,111 @@ class NiceBidiSensorEntityDescription(
     extra_attributes_fn: (
         Callable[[NiceBidiDataUpdateCoordinator], dict[str, Any]] | None
     ) = None
+    available_fn: Callable[[NiceBidiDataUpdateCoordinator], bool] | None = None
 
 
 def _status(coordinator: NiceBidiDataUpdateCoordinator) -> NiceBidiStatus | None:
     return coordinator.data
+
+
+_BLUEBUS_FAULT_NAMES = {BLUEBUS_DEVICE_STATUS[c] for c in BLUEBUS_FAULT_STATUSES}
+_NOT_FAILED_NAMES = frozenset({"ok", "undefined"})
+_OBSTACLE_NAMES = {AUTOMATION_STATUS_DIAGNOSTICS[c] for c in AUTOMATION_STATUS_OBSTACLE_CODES}
+
+
+def _bluebus_fault_count(coordinator: NiceBidiDataUpdateCoordinator) -> int | None:
+    status = _status(coordinator)
+    if status is None or status.bluebus_devices is None:
+        return None
+    return sum(value in _BLUEBUS_FAULT_NAMES for value in status.bluebus_devices.values())
+
+
+def _interface_clock_offset(coordinator: NiceBidiDataUpdateCoordinator) -> int | None:
+    """Seconds the module clock is ahead (+) or behind (-) at the last STATUS read.
+
+    The module sends local time without a zone (seen: CET on a BiDi-WiFi 2.6.4), so it is read in
+    the Home Assistant time zone.
+    """
+    raw = coordinator.nhk_status_fields.get("NHK/InterfaceDate")
+    read_at = coordinator.nhk_status_read_at
+    if not raw or read_at is None:
+        return None
+    try:
+        module_time = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if module_time.tzinfo is None:
+        module_time = module_time.replace(tzinfo=dt_util.get_default_time_zone())
+    return round((module_time - read_at).total_seconds())
+
+
+def _nhk_counter(key: str, coordinator: NiceBidiDataUpdateCoordinator) -> int | None:
+    value = coordinator.nhk_status_fields.get(key)
+    return int(value) if value is not None and value.isdigit() else None
+
+
+def _status_field(name: str, coordinator: NiceBidiDataUpdateCoordinator) -> Any:
+    status = _status(coordinator)
+    return getattr(status, name) if status else None
+
+
+def _decoded_register(coordinator: NiceBidiDataUpdateCoordinator, key: str, decode) -> dict:
+    """Return a diagnostics register decoded with its INFO (installed items, percent scale)."""
+    status = _status(coordinator)
+    raw = status.registers.get(key) if status else None
+    try:
+        data = bytes.fromhex(raw) if raw else None
+    except ValueError:
+        return {}
+    return decode(data, coordinator.register_info.get(key)) or {}
+
+
+def _scaled_field(
+    name: str, register: str, coordinator: NiceBidiDataUpdateCoordinator
+) -> float | int | None:
+    """Return a raw setting scaled with its INFO (None until the controller's INFO is known)."""
+    return scaled_value(_status_field(name, coordinator), coordinator.register_info.get(register))
+
+
+def _controller_error_count(coordinator: NiceBidiDataUpdateCoordinator) -> int | None:
+    status = _status(coordinator)
+    if status is None or status.controller_errors is None:
+        return None
+    return sum(status.controller_errors.values())
+
+
+def _last_maneuvers(coordinator: NiceBidiDataUpdateCoordinator) -> tuple[str, ...] | None:
+    status = _status(coordinator)
+    return status.last_maneuvers if status else None
+
+
+def _last_maneuvers_count(coordinator: NiceBidiDataUpdateCoordinator) -> int | None:
+    names = _last_maneuvers(coordinator)
+    # LOCAL-DIAGNOSTIC(pr55): stale log hides the value; see coordinator.py:_cache_extended_status.
+    if names is None or coordinator.data.last_maneuvers_stale:
+        return None
+    if all(name == "ok" for name in names):
+        return None  # zero slots do not establish initialized or fresh history
+    return sum(name not in _NOT_FAILED_NAMES for name in names)
+
+
+def _last_maneuvers_attributes(
+    coordinator: NiceBidiDataUpdateCoordinator,
+) -> dict[str, Any]:
+    names = _last_maneuvers(coordinator)
+    if names is None:
+        return {}
+    attributes = {
+        "history_quality": "all_zero_unverified" if all(name == "ok" for name in names) else "reported_slots",
+        "confirmed_success_count": None,
+        "slot_order": "vendor_index_order_newest_unknown",
+        "maneuvers": list(names),
+        "obstacle_count": sum(name in _OBSTACLE_NAMES for name in names),
+    }
+    # LOCAL-DIAGNOSTIC(pr55): stale attribute; see coordinator.py:_cache_extended_status.
+    if coordinator.data.last_maneuvers_stale:
+        attributes["stale"] = True
+    return attributes
 
 
 def _hex_byte(value: int | None) -> str | None:
@@ -360,6 +481,332 @@ SENSORS: tuple[NiceBidiSensorEntityDescription, ...] = (
         ),
     ),
     NiceBidiSensorEntityDescription(
+        key="opening_slowdown_position",
+        name="Opening slowdown position",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:ray-end-arrow",
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=partial(_status_field, "opening_slowdown_position"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="closing_slowdown_position",
+        name="Closing slowdown position",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:ray-start-arrow",
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=partial(_status_field, "closing_slowdown_position"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="opening_slowdown_speed",
+        name="Opening slowdown speed",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:speedometer-slow",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=PERCENTAGE,
+        value_fn=partial(_status_field, "opening_slowdown_speed"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="closing_slowdown_speed",
+        name="Closing slowdown speed",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:speedometer-slow",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=PERCENTAGE,
+        value_fn=partial(_status_field, "closing_slowdown_speed"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="courtesy_light_time",
+        name="Courtesy light time",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:lightbulb-on-outline",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        value_fn=partial(_status_field, "courtesy_light_time"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="standby_time",
+        name="Standby time",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:power-sleep",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        value_fn=partial(_status_field, "standby_time"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="pre_flash_open_time",
+        name="Pre-flash time before opening",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:alarm-light-outline",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        value_fn=partial(_status_field, "pre_flash_open_time"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="pre_flash_close_time",
+        name="Pre-flash time before closing",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:alarm-light-outline",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        value_fn=partial(_status_field, "pre_flash_close_time"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="output_1_function",
+        name="Output 1 function",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:export",
+        value_fn=partial(_status_field, "output_1_function"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="output_2_function",
+        name="Output 2 function",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:export",
+        value_fn=partial(_status_field, "output_2_function"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="step_step_mode",
+        name="Step-by-step mode",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:gesture-tap-button",
+        value_fn=partial(_status_field, "step_step_mode"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="standby_mode",
+        name="Standby mode",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:power-sleep",
+        value_fn=partial(_status_field, "standby_mode"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="maintenance_mode",
+        name="Maintenance management",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:wrench-cog",
+        value_fn=partial(_status_field, "maintenance_mode"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="input_1_function",
+        name="Input 1 function",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:import",
+        value_fn=partial(_status_field, "input_1_function"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="input_2_function",
+        name="Input 2 function",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:import",
+        value_fn=partial(_status_field, "input_2_function"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="input_3_function",
+        name="Input 3 function",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:import",
+        value_fn=partial(_status_field, "input_3_function"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="input_4_function",
+        name="Input 4 function",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:import",
+        value_fn=partial(_status_field, "input_4_function"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="partial_open_mode",
+        name="Partial open command mode",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:gesture-tap-button",
+        value_fn=partial(_status_field, "partial_open_mode"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="open_mode",
+        name="Open command mode",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:gesture-tap-button",
+        value_fn=partial(_status_field, "open_mode"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="close_mode",
+        name="Close command mode",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:gesture-tap-button",
+        value_fn=partial(_status_field, "close_mode"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="stop_mode",
+        name="Stop command mode",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:gesture-tap-button",
+        value_fn=partial(_status_field, "stop_mode"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="photo_closing_reaction",
+        name="Photo reaction while closing",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:gesture-tap-button",
+        value_fn=partial(_status_field, "photo_closing_reaction"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="photo_opening_reaction",
+        name="Photo reaction while opening",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:gesture-tap-button",
+        value_fn=partial(_status_field, "photo_opening_reaction"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="photo_3_reaction",
+        name="Photo 3 reaction",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:gesture-tap-button",
+        value_fn=partial(_status_field, "photo_3_reaction"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="alt_opening_reaction",
+        name="Alt reaction while opening",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:gesture-tap-button",
+        value_fn=partial(_status_field, "alt_opening_reaction"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="alt_closing_reaction",
+        name="Alt reaction while closing",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:gesture-tap-button",
+        value_fn=partial(_status_field, "alt_closing_reaction"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="obstacle_opening_reaction",
+        name="Obstacle reaction while opening",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:gesture-tap-button",
+        value_fn=partial(_status_field, "obstacle_opening_reaction"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="obstacle_closing_reaction",
+        name="Obstacle reaction while closing",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:gesture-tap-button",
+        value_fn=partial(_status_field, "obstacle_closing_reaction"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="electric_lock_time",
+        name="Electric lock time",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:timer-outline",
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        suggested_display_precision=1,
+        value_fn=partial(_scaled_field, "electric_lock_time", "04/5A"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="suction_cup_time",
+        name="Suction cup time",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:timer-outline",
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        suggested_display_precision=1,
+        value_fn=partial(_scaled_field, "suction_cup_time", "04/5C"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="starting_torque_time",
+        name="Starting torque time",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:timer-outline",
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        suggested_display_precision=1,
+        value_fn=partial(_scaled_field, "starting_torque_time", "04/91"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="controller_configuration",
+        name="Controller configuration",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:chip",
+        value_fn=lambda coordinator: coordinator.controller_configuration,
+    ),
+    NiceBidiSensorEntityDescription(
+        key="transformation_ratio",
+        name="Transformation ratio",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:cog-transfer",
+        value_fn=partial(_status_field, "transformation_ratio"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="min_closing_position",
+        name="Minimum closing encoder position",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:ray-start",
+        value_fn=partial(_status_field, "min_closing_position"),
+    ),
+    NiceBidiSensorEntityDescription(
         key="maintenance_threshold",
         name="Maintenance threshold",
         entity_category=EntityCategory.DIAGNOSTIC,
@@ -393,16 +840,6 @@ SENSORS: tuple[NiceBidiSensorEntityDescription, ...] = (
         ),
     ),
     NiceBidiSensorEntityDescription(
-        key="last_stop_reason",
-        name="Last stop reason",
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_visible_default=False,
-        icon="mdi:sign-caution",
-        value_fn=lambda coordinator: (
-            _status(coordinator).last_stop_reason if _status(coordinator) else None
-        ),
-    ),
-    NiceBidiSensorEntityDescription(
         key="motor_temperature",
         name="Motor temperature",
         device_class=SensorDeviceClass.TEMPERATURE,
@@ -413,6 +850,44 @@ SENSORS: tuple[NiceBidiSensorEntityDescription, ...] = (
         value_fn=lambda coordinator: (
             _status(coordinator).motor_temperature if _status(coordinator) else None
         ),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="interface_clock_offset",
+        name="Interface clock offset",
+        device_class=SensorDeviceClass.DURATION,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        state_class=SensorStateClass.MEASUREMENT,
+        icon="mdi:clock-alert-outline",
+        value_fn=_interface_clock_offset,
+        extra_attributes_fn=lambda coordinator: {
+            key: value
+            for key, value in (
+                ("interface_clock", coordinator.nhk_status_fields.get("NHK/InterfaceDate")),
+                ("read_at", coordinator.nhk_status_read_at),
+            )
+            if value is not None
+        },
+    ),
+    NiceBidiSensorEntityDescription(
+        key="interface_event_counter",
+        name="Interface event counter",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:counter",
+        value_fn=partial(_nhk_counter, "NHK/InterfaceLastEvent"),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="device_event_counter",
+        name="Device event counter",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:counter",
+        value_fn=partial(_nhk_counter, "NHK/DeviceLastEvent"),
     ),
     NiceBidiSensorEntityDescription(
         key="service_voltage",
@@ -439,6 +914,64 @@ SENSORS: tuple[NiceBidiSensorEntityDescription, ...] = (
             if _status(coordinator)
             else None
         ),
+        extra_attributes_fn=lambda coordinator: _decoded_register(
+            coordinator, "04/D1", decode_io_diagnostic
+        ),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="bluebus_devices",
+        name="BlueBus device faults",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_visible_default=False,
+        icon="mdi:lan-check",
+        value_fn=_bluebus_fault_count,
+        extra_attributes_fn=lambda coordinator: (
+            dict(_status(coordinator).bluebus_devices or {})
+            if _status(coordinator)
+            else {}
+        ),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="bluebus_gate_state",
+        name="BlueBus gate state",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        entity_registry_visible_default=False,
+        icon="mdi:gate",
+        value_fn=lambda coordinator: _decoded_register(
+            coordinator, "04/D0", decode_bluebus_gate
+        ).get("state"),
+        extra_attributes_fn=lambda coordinator: {
+            key: value
+            for key, value in _decoded_register(coordinator, "04/D0", decode_bluebus_gate).items()
+            if key != "state"
+        },
+    ),
+    NiceBidiSensorEntityDescription(
+        key="controller_errors",
+        name="Controller errors",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        icon="mdi:alert-circle-outline",
+        # bit map seen on one ROBUSR10 only
+        entity_registry_visible_default=False,
+        value_fn=_controller_error_count,
+        extra_attributes_fn=lambda coordinator: (
+            dict(_status(coordinator).controller_errors or {})
+            if _status(coordinator)
+            else {}
+        ),
+    ),
+    NiceBidiSensorEntityDescription(
+        key="last_maneuvers",
+        name="Last 8 maneuvers",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_visible_default=False,
+        icon="mdi:history",
+        value_fn=_last_maneuvers_count,
+        extra_attributes_fn=_last_maneuvers_attributes,
+        # LOCAL-DIAGNOSTIC(pr55): last_maneuvers stays available when stale; see coordinator.py:_cache_extended_status.
+        # a stale log keeps its attributes, so it stays available with no value
+        available_fn=lambda coordinator: _last_maneuvers(coordinator) is not None,
     ),
     NiceBidiSensorEntityDescription(
         key="diagnostics_parameters",
@@ -452,6 +985,9 @@ SENSORS: tuple[NiceBidiSensorEntityDescription, ...] = (
             if _status(coordinator)
             else None
         ),
+        extra_attributes_fn=lambda coordinator: _decoded_register(
+            coordinator, "04/D2", decode_hardware_diagnostic
+        ),
     ),
     NiceBidiSensorEntityDescription(
         key="oxi_product",
@@ -462,6 +998,18 @@ SENSORS: tuple[NiceBidiSensorEntityDescription, ...] = (
         icon="mdi:radio-tower",
         value_fn=lambda coordinator: (
             _status(coordinator).oxi_product if _status(coordinator) else None
+        ),
+        extra_attributes_fn=lambda coordinator: (
+            {
+                key: value
+                for key, value in (
+                    ("receiver_type", _status(coordinator).oxi_receiver_type),
+                    ("coding_type", _status(coordinator).oxi_coding_type),
+                )
+                if value is not None
+            }
+            if _status(coordinator)
+            else {}
         ),
     ),
     NiceBidiSensorEntityDescription(
@@ -704,6 +1252,26 @@ EVENT_SENSORS: tuple[NiceBidiSensorEntityDescription, ...] = (
         value_fn=lambda coordinator: coordinator.last_event_cause,
     ),
     NiceBidiSensorEntityDescription(
+        key="last_state_change_cause",
+        name="Last state change cause",
+        protected=False,
+        supported_fn=_event_supported,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_visible_default=False,
+        icon="mdi:help-rhombus-outline",
+        value_fn=lambda coordinator: coordinator.last_t4_cause,
+        extra_attributes_fn=lambda coordinator: {
+            key: value
+            for key, value in (
+                ("change_state", coordinator.last_t4_change_state),
+                ("basic_diagnostic", coordinator.last_t4_basic_diagnostic),
+                ("advanced_diagnostic", coordinator.last_t4_advanced_diagnostic),
+                ("last_command", coordinator.last_t4_command),
+            )
+            if value is not None
+        },
+    ),
+    NiceBidiSensorEntityDescription(
         key="basic_diagnostic_code",
         name="Basic diagnostic code",
         protected=False,
@@ -856,6 +1424,11 @@ async def async_setup_entry(
 ) -> None:
     """Set up sensors from a config entry."""
     coordinator = get_coordinator(entry)
+    async_add_entities(diagnostic_entities(coordinator, entry))
+    async_add_entities(access_entities(coordinator, entry))
+    async_add_entities(lifecycle_entities(coordinator, entry))
+    async_add_entities(ecosystem_entities(coordinator, entry))
+    setup_configuration_sensors(coordinator, entry, async_add_entities)
     async_add_entities(
         build_described_entities(
             coordinator,
@@ -899,6 +1472,9 @@ class NiceBidiSensor(NiceCoordinatorEntity, SensorEntity):
     @property
     def available(self) -> bool:
         """Return true if this sensor has a known value."""
+        available_fn = self.entity_description.available_fn
+        if available_fn is not None:
+            return self.coordinator.last_update_success and available_fn(self.coordinator)
         return self.native_value is not None
 
     @property

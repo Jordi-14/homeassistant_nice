@@ -17,7 +17,20 @@ certificate and hostname verification are disabled for those NHK connections.
 Local mode also relies on LAN isolation; both routes require the per-device NHK
 credentials.
 
-Latest stable release: `v0.8.0`
+Latest stable release: `v0.9.0`
+
+## Updating from 0.8.0
+
+**[Read the 0.9.0 upgrade guide](docs/release_0_9_0.md)** before updating. It
+explains the smoother position display, new optional settings and diagnostics,
+stricter permission checks, and changes that may affect dashboards or automations.
+
+Update through HACS and restart Home Assistant. Keep your existing Nice entry,
+credentials, connection mode and calibration. Existing cover and retained entity
+IDs are preserved; the old **Photocell** and **Last stop reason** entities are
+retired because their interpretation was unreliable. Review any dashboard or
+automation that used them. Upgrading does not require re-pairing, controller
+relearning or changes to force/safety settings.
 
 ## Documentation
 
@@ -25,6 +38,9 @@ Latest stable release: `v0.8.0`
 | --- | --- |
 | Install, provision, extract credentials, and add the integration | [Setup and Credential Extraction](docs/setup.md) |
 | Run capability or CU_WIFI diagnostic probes | [Diagnostic Probes](docs/probes.md) |
+| Understand diagnostic screens, incident evidence and history uncertainty | [Diagnostic parity](docs/diagnostic_parity.md) |
+| Compare controller parameters and optional named/scaled controls | [Controller configuration](docs/controller_configuration.md) |
+| Follow app parity, runtime contracts and unresolved protocol evidence | [App parity](docs/app_parity.md), [runtime contracts](docs/runtime_core.md), [gaps](docs/protocol_gaps.md) |
 | Understand position, state, calibration, and the cover slider | [Position, State, and Calibration](docs/position_calibration.md) |
 | Choose which entities to show or enable | [Entity Reference](entity_reference.md) |
 | Install and report a prerelease | [Beta Testing](docs/beta_testing.md) |
@@ -50,9 +66,10 @@ Latest stable release: `v0.8.0`
   numeric position source.
 - Live position percentage while the gate moves when the controller exposes a
   real position source.
-- On position-capable controllers, display-position animation can start
-  immediately after open/close commands, then rebase to real controller
-  position updates. State-only controllers never expose a synthetic position.
+- On position-capable controllers, display animation starts after reported
+  movement and learns opening/closing speed across different parts of travel.
+  Real readings advance it, while a confirmed stop or reversal can correct it.
+  State-only controllers never expose a synthetic position.
 - Additional action buttons for partial open 1/2/3, step-step, courtesy light,
   courtesy light timer, lock, and unlock.
 - Coarse set-position support by moving in the required direction and sending
@@ -92,15 +109,16 @@ broader BusT4/OXI register map seen in
 and community testing.
 
 The integration can expose controller configuration/status sensors for partial
-open positions, speed, force, pause time, maintenance counters, stop reasons,
+open positions, speed, force, pause time, maintenance counters,
 raw diagnostics, OXI/radio metadata, and several BusT4 settings. Writable
 BusT4 entities are advanced controls: only change values while the gate is
 visible and you can recover the original settings.
 
 The broader diagnostic scan runs at startup and then at most every 5 minutes
 while the gate is idle. Core cover state still uses the normal status path every
-refresh. The integration does not write controller configuration registers
-unless one of the BusT4 configuration entities is changed manually.
+refresh. Normal refresh does not write controller configuration registers.
+Changing a configuration entity can write to the controller, including when
+the change is requested by an HA automation.
 
 See [Entity Reference](entity_reference.md) for the full entity list, visibility
 defaults, and safety notes.
@@ -205,6 +223,54 @@ custom_components/nice_bidiwifi
 ```
 
 Then restart Home Assistant.
+
+## Final parity report and compatibility
+
+The [parity closure report](docs/parity_closure.md) reconciles the supplied app
+inventory to implemented subsets, native HA equivalents, manufacturer-app
+workflows and explicit gaps. It distinguishes source/fixture evidence from live
+hardware validation and links the completion contract for each remaining gap.
+
+B11 also handles explicitly successful empty cloud replies, reports unavailable
+collections as a failed inspection, and retains only safe response-shape evidence.
+A separate count-only CORE table reader is available for an explicitly identified
+CORE endpoint; it does not activate generic CORE control or verify execution.
+The phase beta does not authorize a stable release or unknown device operations.
+
+## HA stays in charge
+
+Use native HA areas, dashboards, groups, scenes/scripts, schedules, automations,
+notifications and users. Nice exposes device capabilities and events without
+creating a second organization system or automation engine.
+
+Configure > HA and existing Nice automations can review already observed controller
+closing modes and optionally inspect existing Nice cloud scene/rule/timer records.
+Inspection is explicit and read-only. It does not import, edit or execute resources,
+and a cloud record does not prove current CORE execution or a conflict with HA.
+Manage vendor sharing, ownership and original Nice resources in the manufacturer
+app. See [HA-native integration and Nice automation visibility](docs/ha_native_ecosystem.md).
+
+## Installer and device lifecycle
+
+The Configure menu includes advertised-device inspection, read-only BOOT_1
+inspection, configuration observation snapshots and explicit installer workflows.
+The existing module restart uses a durable procedure journal and never replays an
+uncertain request. Optional installer-state/device-count sensors start disabled.
+
+Controller learning, receiver-memory changes, backup restoration, factory resets
+and firmware installation stay blocked wherever required model, image or recovery
+contracts are missing. See [Installer workflows and device lifecycle](docs/installer_lifecycle.md)
+for the supported surface, prerequisites and exact gaps. HA animation calibration
+remains separate from programming the controller.
+
+## Direct pairing and module permissions
+
+New entries can pair directly with a local module, either as its first user or as
+an access request approved by an existing administrator. Existing manual setup and
+MyNice import remain available. The Configure menu adds user inspection, approval,
+permission changes and Identify. Administrator verification is required for
+configuration writes. See [Onboarding and module access](docs/onboarding_access.md)
+for prerequisites, interrupted setup recovery and explicit Wi-Fi/ownership gaps.
 
 ## Quick Setup
 

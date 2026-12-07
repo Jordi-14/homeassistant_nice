@@ -10,14 +10,28 @@ import secrets
 import ssl
 import threading
 import time
+from dataclasses import replace
 from typing import Any
 
 from .errors import (
+    DMP_STATUS_NHK_FALLBACK_ERROR_CODES,
     NiceAuthError as NiceBidiAuthError,
     NiceConnectionError as NiceBidiConnectionError,
     NiceError as NiceBidiError,
+    NiceProtocolError,
+    NiceReadPreemptedError,
+    NiceReceiverFormatError,
+    NiceParameterError,
+    NiceUnsupportedError,
+    NiceResponseError,
+    ProtocolLayer,
+    is_request_rejection,
     nice_error_code as nice_bidi_error_code,
 )
+from .models.commands import CommandAcknowledgement, CommandReceipt
+from .session_state import SessionState
+from .protocol.nhk.access import parse_pairings, validate_user_change, user_change_body, parse_response
+from .parameters import ParameterRepository, PreparedParameterWrite, SupportState
 from .models.credentials import NiceCredentials as NiceBidiCredentials
 from .models.administration import (
     NiceGroupSnapshot,
@@ -54,12 +68,15 @@ from .protocol.nhk.codec import (
 from .protocol.nhk.info import device_info_supports_nhk_status, parse_info_xml
 from .protocol.nhk.administration import (
     LOG_EVENTS_PER_SCOPE,
+    MAX_T4_LOG_ROWS,
     build_logs_body,
+    build_t4_logs_body,
     build_reboot_body,
     build_update_clock_body,
     build_update_name_body,
     parse_groups_xml,
     parse_logs_xml,
+    parse_t4_logs_xml,
     validate_interface_name,
 )
 from .protocol.nhk.status import parse_nhk_status_frames as _parse_nhk_status_frames
@@ -88,13 +105,17 @@ from .protocol.t4.dmp import (
     DmpResponse,
     parse_dmp_response,
 )
+from .protocol.t4.history import ControllerHistoryRow
+from .protocol.t4.replies import checked_dmp_reply
+from .protocol.t4.settings import SETTINGS_BY_REGISTER
+from .protocol.t4.info import DMP_INFO_FLAGS, DmpInfo, decode_dmp_info
 from .protocol.t4.registers import (
     CONTROLLER_TARGET,
     CORE_STATUS_PROFILE,
     EXTENDED_CONTROLLER_PROFILE,
     OXI_INFO_PROFILE,
 )
-from .protocol.t4.status import status_from_dmp_registers
+from .protocol.t4.status import status_from_dmp_registers, STATUS_FIELD_REGISTERS, CORE_FIELD_REGISTERS
 from .transport.dispatcher import (
     RawEventCallback,
     ReaderFailureCallback,
@@ -131,6 +152,7 @@ __all__ = [
     "STX",
     "_make_context",
     "parse_dmp_response",
+    "decode_dmp_response",
 ]
 
 NHK_STATUS_POST_RESPONSE_LISTEN_SECONDS = 0.75
@@ -151,6 +173,8 @@ class NiceBidiClient:
         t4_timeout_ms: int = 200,
         transport_factory: TransportFactory = LanTlsTransport.connect,
         route_name: str = "local",
+        should_yield: Callable[[], bool] | None = None,
+        parameters: ParameterRepository | None = None,
     ) -> None:
         self.host = host
         self.port = port
@@ -160,6 +184,8 @@ class NiceBidiClient:
         self.t4_timeout_ms = t4_timeout_ms
         self._transport_factory = transport_factory
         self._route_name = route_name
+        self._should_yield = should_yield
+        self.session_state = SessionState()
         self._transport: FrameTransport | None = None
         self._dispatcher: ResponseDispatcher | None = None
         self._event_callbacks: list[RawEventCallback] = []
@@ -169,6 +195,7 @@ class NiceBidiClient:
         self._sequence = 1
         self._lock = threading.RLock()
         self._reconnect_count = 0
+        self.parameters = parameters if parameters is not None else ParameterRepository(device_id)
 
     @property
     def _socket(self) -> SocketLike | None:
@@ -178,6 +205,21 @@ class NiceBidiClient:
             if self._transport is not None
             else None
         )
+
+    @property
+    def legacy_tls_active(self) -> bool:
+        """Return whether the connected transport uses legacy TLS compatibility."""
+        return bool(
+            self._transport
+            and getattr(self._transport, "legacy_compatibility", False)
+        )
+
+    @property
+    def tls_cipher_security_level(self) -> int | None:
+        """Return the configured OpenSSL cipher security level when known."""
+        if self._transport is None:
+            return None
+        return getattr(self._transport, "cipher_security_level", None)
 
     @_socket.setter
     def _socket(self, connected_socket: SocketLike | None) -> None:
@@ -246,32 +288,469 @@ class NiceBidiClient:
 
     @property
     def reconnect_count(self) -> int:
-        """Return the number of internal reconnect attempts."""
-        with self._lock:
-            return self._reconnect_count
+        """Return the number of internal reconnect attempts.
+
+        Read without the session lock: sensors call this on the event loop
+        while an operation may hold the lock for a full network timeout.
+        """
+        return self._reconnect_count
 
     def close(self) -> None:
         """Close the current session."""
         with self._lock:
             self._close_locked()
 
-    def read_status(self, *, include_extended: bool = False) -> NiceBidiStatus:
-        """Read status and position DMP registers."""
+    def read_status(
+        self,
+        *,
+        include_extended: bool = False,
+        preemptible: bool = False,
+        extra_registers: tuple[tuple[int, int], ...] = (),
+    ) -> NiceBidiStatus:
+        """Read status and position DMP registers.
+
+        A preemptible read stops between registers when a command is waiting
+        for the session, so polling never delays gate movement.
+        `extra_registers` are optional controller registers read after the core ones.
+        """
         return self._run_with_reconnect(
-            lambda: self._read_status_locked(include_extended=include_extended)
+            lambda: self._read_status_locked(
+                include_extended=include_extended,
+                preemptible=preemptible,
+                extra_registers=extra_registers,
+            ),
+            preemptible=preemptible,
         )
 
-    def read_nhk_status(self) -> NiceBidiStatus:
+    def read_nhk_status(self, *, preemptible: bool = False) -> NiceBidiStatus:
         """Read state from NHK STATUS/CHANGE properties."""
-        return self._run_with_reconnect(self._read_nhk_status_locked)
+        return self._run_with_reconnect(
+            lambda: self._read_nhk_status_locked(preemptible=preemptible),
+            preemptible=preemptible,
+        )
 
     def read_info(self) -> NiceBidiDeviceInfo:
         """Read static BiDi-WiFi and control-unit metadata."""
         return self._run_with_reconnect(self._read_info_locked)
 
+    def read_bus_profiles(self):
+        """Read advertised BusT4 profiles and bounded public identity fields."""
+        return self._run_with_reconnect(
+            self._read_bus_profiles_locked, preemptible=True
+        )
+
+    def _read_bus_profiles_locked(self):
+        from .protocol.t4.discovery import PROFILE_NAMES, decode_profile_replies
+
+        scope = (self._route_name, self.session_state.generation)
+        if self._should_yield is not None and self._should_yield():
+            raise NiceReadPreemptedError("Bus discovery yielded before dispatch")
+        request = build_dmp_read_frame(255, 255, 0, 4)
+        response, plains = self._t4_request_locked(
+            "DMP", request, 255, 255, self.t4_timeout_ms
+        )
+        self._raise_response_error(response, "T4_REQUEST")
+        try:
+            profiles, rejected, ignored = decode_profile_replies(plains)
+        except NiceProtocolError as error:
+            raise NiceUnsupportedError(
+                "Bus profile response has an unverified format",
+                code="bus_profile_layout",
+            ) from error
+        # Inspect receivers/controllers first, without turning observed profiles
+        # into write permissions or reading MACs, descriptions, PINs or keys.
+        targets = sorted(profiles, key=lambda t: (profiles[t] not in {10, 4}, t))
+        devices = []
+        for index, target in enumerate(targets):
+            row = {
+                "source": f"{target[0]:02X}.{target[1]:02X}",
+                "profile_code": profiles[target],
+                "profile": PROFILE_NAMES.get(profiles[target]),
+                "identity_inspected": index < 8,
+            }
+            if index < 8:
+                for parameter, key in (
+                    (9, "product"),
+                    (10, "hardware"),
+                    (11, "firmware"),
+                ):
+                    if self._should_yield is not None and self._should_yield():
+                        raise NiceReadPreemptedError(
+                            "Bus identity query yielded to queued work"
+                        )
+                    request = build_dmp_read_frame(*target, 0, parameter)
+                    response, replies = self._t4_request_locked(
+                        "DMP", request, *target, self.t4_timeout_ms
+                    )
+                    self._raise_response_error(response, "T4_REQUEST")
+                    try:
+                        matches = [
+                            r
+                            for raw in replies
+                            if (
+                                r := checked_dmp_reply(
+                                    raw,
+                                    target=target,
+                                    group=0,
+                                    parameter=parameter,
+                                    operation=0x19,
+                                )
+                            )
+                            is not None
+                        ]
+                    except NiceResponseError as error:
+                        row[key] = {
+                            "state": "unsupported"
+                            if error.unsupported
+                            else "unavailable",
+                            "code": error.code,
+                        }
+                        continue
+                    except NiceProtocolError:
+                        row[key] = {"state": "unverified_reply"}
+                        continue
+                    if len(matches) != 1:
+                        row[key] = {"state": "unverified_reply"}
+                        continue
+                    raw = matches[0].value
+                    row[key] = (
+                        "".join(
+                            c
+                            for c in raw.decode("ascii", errors="ignore")
+                            if 32 <= ord(c) < 127
+                        ).strip()[:96]
+                        or None
+                    )
+            devices.append(row)
+        if scope != (self._route_name, self.session_state.generation):
+            raise NiceParameterError("Bus discovery session changed")
+        return {
+            "session_scope": scope,
+            "devices": devices,
+            "rejected": rejected,
+            "ignored_replies": ignored,
+            "complete_inventory": False,
+            "absence_established": False,
+            "configuration_changed": False,
+            "identity_basis": "reported_profile_and_model_not_serial_identity",
+        }
+
+    def read_receiver_memory_page(self, start: int, count: int):
+        if (
+            isinstance(start, bool)
+            or isinstance(count, bool)
+            or not isinstance(start, int)
+            or not isinstance(count, int)
+            or not 0 <= start <= 1023
+            or not 1 <= count <= 16
+            or start + count > 1024
+        ):
+            raise NiceParameterError("Receiver memory page is outside its bounds")
+        return self._run_with_reconnect(
+            lambda: self._read_receiver_memory_page_locked(start, count),
+            preemptible=True,
+        )
+
+    def _receiver_exchange_locked(
+        self, group, parameter, payload=b"", *, flags=0x99, target=(0, 10)
+    ):
+        from .protocol.t4.radio import build_receiver_request
+
+        if self._should_yield is not None and self._should_yield():
+            raise NiceReadPreemptedError("Receiver query yielded to queued work")
+        request = build_receiver_request(
+            group, parameter, payload, flags=flags, target=target
+        )
+        try:
+            response, plains = self._t4_request_locked(
+                "DMP", request, *target, self.t4_timeout_ms
+            )
+            self._raise_response_error(response, "T4_REQUEST")
+            matches = [
+                reply
+                for plain in plains
+                if (
+                    reply := checked_dmp_reply(
+                        plain,
+                        target=target,
+                        group=group,
+                        parameter=parameter,
+                        # OXIBD BK00E returns FIN-only query data for a
+                        # payload-bearing 0A/25 GET. Scope this alternate
+                        # reply kind to that exact read, never ordinary SET.
+                        operation=0x01
+                        if target == (0, 10)
+                        and (group, parameter, flags, len(payload))
+                        == (10, 0x25, 0x99, 2)
+                        and len(plain) >= 16
+                        and plain[11] == 0x01
+                        else flags & 0x7F,
+                    )
+                )
+                is not None
+            ]
+            if len(matches) != 1:
+                error = NiceReceiverFormatError(
+                    "Receiver query requires one addressed reply",
+                    code="receiver_reply_count",
+                )
+                error.inspection_evidence = {
+                    "payload_lengths": [len(plain) for plain in plains[:16]],
+                    "headers": [
+                        {
+                            "source": plain[4:6].hex(),
+                            "register": plain[9:11].hex(),
+                            "flags": plain[11],
+                            "sequence": plain[12],
+                            "status": plain[13],
+                        }
+                        for plain in plains[:16]
+                        if len(plain) >= 16 and plain[0] == 0x55
+                    ],
+                }
+                raise error
+            return matches[0].value
+        except NiceBidiError as error:
+            error.inspection_stage = (
+                f"{group:02X}/{parameter:02X}@{target[0]:02X}.{target[1]:02X}"
+            )
+            raise
+
+    def _read_receiver_memory_page_locked(self, start, count):
+        from .protocol.t4.radio import decode_memory_reply
+
+        scope = (self._route_name, self.session_state.generation)
+        if self._receiver_exchange_locked(0, 4) != b"\x0a":
+            raise NiceProtocolError("Receiver profile is not verified")
+        records = []
+        for position in range(start, start + count):
+            raw = self._receiver_exchange_locked(10, 0x25, position.to_bytes(2, "big"))
+            try:
+                record = decode_memory_reply(raw, expected_position=position)
+            except NiceProtocolError as cause:
+                error = NiceReceiverFormatError(
+                    "Receiver memory format has not been verified", code=cause.code
+                )
+                error.inspection_stage = "memory_record_decode"
+                error.inspection_evidence = {"response_size": len(raw), "requested_slot": position}
+                raise error from cause
+            records.append(record.public_summary())
+        if scope != (self._route_name, self.session_state.generation):
+            raise NiceProtocolError("Receiver memory session changed")
+        return {
+            "session_scope": scope,
+            "target": "00.0A",
+            "start": start,
+            "count": count,
+            "records": records,
+            "complete_receiver_inventory": False,
+            "private_codes_retained": False,
+        }
+
+    def inspect_receiver_protocols(self, *, before_dispatch=None):
+        return self._run_command_once(
+            lambda: self._inspect_receiver_protocols_locked(before_dispatch),
+            before_dispatch=before_dispatch,
+        )
+
+    def _inspect_receiver_protocols_locked(self, before_dispatch):
+        import secrets
+        from .protocol.t4.radio import RadioAuthContext, decode_radio_protocols
+
+        scope = (self._route_name, self.session_state.generation)
+        # CuProtocolsHandler uses the controller proxy, C1/BE/BF in group 04.
+        # External radio map symbols 6F/71/72 do not establish the same recipe.
+        target = (0, 3)
+
+        def exchange(group, parameter, payload=b"", *, flags=0x99):
+            try:
+                return self._receiver_exchange_locked(
+                    group, parameter, payload, flags=flags, target=target
+                )
+            except NiceBidiError as error:
+                error.inspection_stage = f"{group:02X}/{parameter:02X}@00.03"
+                raise
+
+        if exchange(0, 4) != b"\x04":
+            raise NiceUnsupportedError(
+                "Controller radio profile is not verified", code="controller_profile"
+            )
+        # Check advertised formats where available. INFO-not-implemented is
+        # distinct from a missing command: the native app supplies these layouts.
+        for parameter, size in ((0xC1, 4), (0xBE, 12), (0xBF, 12)):
+            try:
+                raw_info = exchange(4, parameter, flags=0x89)
+            except NiceResponseError as error:
+                if error.layer is ProtocolLayer.DMP and error.code == "F0":
+                    continue
+                raise
+            info = decode_dmp_info(raw_info)
+            if info is None or info.size != size or info.indexed:
+                raise NiceUnsupportedError(
+                    "Built-in radio metadata is unavailable",
+                    code=f"controller_radio_info_{parameter:02X}",
+                )
+        # A successful read confirms the challenge operation before any SET.
+        if len(exchange(4, 0xC1)) != 4:
+            raise NiceUnsupportedError(
+                "Controller challenge shape is unsupported", code="radio_nonce_shape"
+            )
+        mac = exchange(0, 7)
+        # The manufacturer's getDeviceT4MAC consumes the first four bytes,
+        # not necessarily the whole STD_MAC reply. Tail bytes stay private.
+        if not 4 <= len(mac) <= 32:
+            raise NiceUnsupportedError(
+                "Controller authentication identity shape is unsupported",
+                code="radio_identity_shape",
+            )
+        result = {}
+        for parameter, key in ((0xBE, "supported"), (0xBF, "enabled")):
+            if before_dispatch is not None:
+                before_dispatch()
+            nonce = secrets.randbits(32)
+            exchange(4, 0xC1, nonce.to_bytes(4, "little"), flags=0xA9)
+            receiver_nonce = exchange(4, 0xC1)
+            if len(receiver_nonce) != 4:
+                raise NiceUnsupportedError(
+                    "Controller challenge shape is unsupported",
+                    code="radio_nonce_shape",
+                )
+            context = RadioAuthContext(
+                int.from_bytes(mac[:4], "little"),
+                0,
+                nonce,
+                int.from_bytes(receiver_nonce, "little"),
+                parameter,
+            )
+            signature = context.signature(b"").to_bytes(4, "little")
+            encrypted = exchange(4, parameter, signature)
+            result[key] = decode_radio_protocols(encrypted, context)
+        if scope != (self._route_name, self.session_state.generation):
+            raise NiceParameterError("Receiver authentication session changed")
+        return {
+            "session_scope": scope,
+            "target": "00.03",
+            "receiver_kind": "controller_builtin",
+            "state": "available",
+            **result,
+            "gate_configuration_changed": False,
+            "authentication_session_changed": True,
+        }
+
+    def read_receiver_diagnostics(self, *, background: bool = True):
+        """Inspect the existing OXI slot, never scan keys or remote memory."""
+        return self._run_with_reconnect(self._read_receiver_diagnostics_locked, preemptible=True)
+
+    def _receiver_get_locked(self, group, parameter):
+        allowed = {(0,4),(0,9),(0,10),(0,11),(10,0),(10,0x41),(10,8),(10,0x70)}
+        if (group, parameter) not in allowed:
+            raise NiceParameterError("Receiver GET is outside the reviewed inspection scope")
+        if self._should_yield is not None and self._should_yield():
+            raise NiceReadPreemptedError("Receiver inspection yielded to queued work")
+        response, plains = self._t4_request_locked("DMP", build_dmp_read_frame(0, 10, group, parameter), 0, 10, self.t4_timeout_ms)
+        self._raise_response_error(response, "T4_REQUEST")
+        matches = [reply for plain in plains if (reply := checked_dmp_reply(plain, target=(0,10), group=group, parameter=parameter, operation=0x19)) is not None]
+        if len(matches) != 1:
+            raise NiceProtocolError("Receiver inspection requires one addressed reply")
+        return matches[0].value
+
+    def _read_receiver_diagnostics_locked(self):
+        from .protocol.t4.radio import decode_receiver_counts, decode_receiver_outputs, decode_coding_type
+        from .protocol.t4.enums import RADIO_RECEIVER_TYPES
+        scope = (self._route_name, self.session_state.generation)
+        profile = self._receiver_get_locked(0, 4)
+        if profile != b"\x0a":
+            raise NiceProtocolError("The inspected bus slot does not advertise a radio profile")
+        result = {"target":"00.0A", "profile":10, "session_scope":scope, "support":{}}
+        for key, parameter in (("product",9),("hardware",10),("firmware",11)):
+            raw = self._receiver_get_locked(0, parameter)
+            result[key] = raw.decode('ascii', errors='ignore').strip('\x00 ')[:64] if raw else None
+        for key, parameter, decode in (
+            ("receiver_type",0,lambda raw: {"code":int.from_bytes(raw,'big'),"name":RADIO_RECEIVER_TYPES.get(int.from_bytes(raw,'big'))} if len(raw)==1 else None),
+            ("coding",0x41,lambda raw: {"code":int.from_bytes(raw,'big'),"name":decode_coding_type(int.from_bytes(raw,'big'))} if len(raw)==1 else None),
+            ("outputs",8,decode_receiver_outputs),
+            ("transmitters",0x70,decode_receiver_counts),
+        ):
+            try:
+                raw = self._receiver_get_locked(10, parameter)
+            except NiceResponseError as error:
+                result['support'][key] = {'state':'unsupported' if error.unsupported else 'unavailable','code':error.code}
+                continue
+            value = decode(raw)
+            result[key] = value
+            result['support'][key] = {'state':'available' if value is not None else 'unavailable'}
+        if scope != (self._route_name, self.session_state.generation):
+            raise NiceProtocolError('Receiver session changed during inspection')
+        result['state'] = 'available' if all(v['state']=='available' for v in result['support'].values()) else 'partial'
+        result['protocol_masks'] = {'state':'not_inspected','reason':'Scoped radio challenge exchange required; encrypted bytes are not plain bitmaps'}
+        return result
+
+    def read_controller_menu(self, *, preemptible: bool = True, background: bool = False):
+        """Read a complete bounded STD_MENU without changing controller access."""
+        return self._run_with_reconnect(self._read_controller_menu_locked, preemptible=preemptible)
+
+    def _read_controller_menu_locked(self):
+        from .protocol.t4.menu import ControllerMenuSnapshot, build_controller_menu_request, decode_menu_records
+        scope = (self._route_name, self.session_state.generation)
+        sequence = 0
+        seen = {0}
+        records = []
+        started = time.monotonic()
+        for page in range(16):
+            if self._should_yield is not None and self._should_yield():
+                raise NiceReadPreemptedError("Menu yielded to a pending command")
+            if time.monotonic() - started > 15:
+                raise NiceProtocolError("Menu continuation deadline exceeded")
+            response, plains = self._t4_request_locked("DMP", build_controller_menu_request(sequence), 0, 3, self.t4_timeout_ms)
+            self._raise_response_error(response, "T4_REQUEST")
+            matches = [value for plain in plains if (value := checked_dmp_reply(plain, target=(0, 3), group=0, parameter=0x10, operation=0x19, allow_continuation=True)) is not None]
+            if len(matches) != 1:
+                raise NiceProtocolError("Menu requires exactly one matching page")
+            reply = matches[0]
+            decoded = decode_menu_records(reply.value, group=4)
+            records.extend(decoded)
+            if len(records) > 512:
+                raise NiceProtocolError("Menu exceeds record limit")
+            if scope != (self._route_name, self.session_state.generation):
+                raise NiceProtocolError("Menu session changed during inspection")
+            if reply.finished:
+                return ControllerMenuSnapshot(tuple(records), scope, page + 1, self.device_id)
+            if not decoded or reply.sequence in seen:
+                raise NiceProtocolError("Menu continuation did not progress")
+            sequence = reply.sequence
+            seen.add(sequence)
+        raise NiceProtocolError("Menu exceeds page limit")
+
+    def read_dmp_info(
+        self, group: int, parameter: int, *, preemptible: bool = False
+    ) -> DmpInfo | None:
+        """Read the value format (DMP INFO) of one controller register.
+
+        A preemptible read yields to a pending gate command before it is sent.
+        """
+        return self._run_with_reconnect(
+            lambda: self._read_dmp_info_locked(group, parameter, preemptible=preemptible),
+            preemptible=preemptible,
+        )
+
+    def read_dmp_indexed(
+        self, group: int, parameter: int, index: int, *, preemptible: bool = False
+    ) -> bytes | None:
+        """Read one element of an indexed (array) controller register."""
+        return self._run_with_reconnect(
+            lambda: self._read_dmp_indexed_locked(group, parameter, index, preemptible=preemptible),
+            preemptible=preemptible,
+        )
+
     def read_info_xml(self) -> str:
         """Read raw INFO XML from the BiDi-WiFi."""
         return self._run_with_reconnect(self._read_info_xml_locked)
+
+    def read_dmp_value(self, group: int, parameter: int, *, preemptible: bool = False) -> bytes | None:
+        """Read one parameter without a broad status scan."""
+        return self._run_with_reconnect(lambda: self._read_dmp_value_locked(
+            group, parameter, operation=0x19, preemptible=preemptible,
+        ), preemptible=preemptible)
 
     def read_logs(
         self,
@@ -282,42 +761,121 @@ class NiceBidiClient:
             lambda: self._read_logs_locked(event_count)
         )
 
+    def read_t4_logs(
+        self,
+        max_rows: int = MAX_T4_LOG_ROWS,
+        *,
+        preemptible: bool = False,
+    ) -> tuple[ControllerHistoryRow, ...]:
+        """Read one page of the controller event history (read-only)."""
+        return self._run_with_reconnect(
+            lambda: self._read_t4_logs_locked(max_rows, preemptible=preemptible),
+            preemptible=preemptible,
+        )
+
     def read_groups(self) -> NiceGroupSnapshot:
         """Read a bounded, redacted summary of local access groups."""
         return self._run_with_reconnect(self._read_groups_locked)
 
-    def update_interface_name(self, name: str) -> None:
+    def read_core_tables(self):
+        from .core_inspection import CoreTableReader
+        return CoreTableReader(self).read()
+
+    def read_device_inventory(self):
+        from .protocol.nhk.lifecycle import parse_inventory
+
+        return self._run_with_reconnect(
+            lambda: parse_inventory(self._read_info_xml_locked().encode()),
+            preemptible=True,
+        )
+
+    def read_boot_state(self, operation, interface_id, *, before_dispatch=None):
+        from .protocol.nhk.lifecycle import boot_read_body, parse_boot_read
+
+        body = boot_read_body(operation, interface_id)
+
+        def execute():
+            if before_dispatch is not None:
+                before_dispatch()
+            response = self._signed_exchange_locked("T4_UPDATE", body)
+            return parse_boot_read(response, operation, interface_id)
+
+        return self._run_with_reconnect(execute, preemptible=True)
+
+    def read_pairings(self, *, background=False):
+        return self._run_with_reconnect(self._read_pairings_locked, preemptible=True)
+
+    def _read_pairings_locked(self):
+        return parse_pairings(self._signed_exchange_locked("PAIRINGS"))
+
+    def change_user(self, target, operation, role, *, before_dispatch=None):
+        if operation not in {"approve", "edit"}:
+            raise NiceParameterError("Unresolved access-management operation")
+        def execute():
+            snapshot = self._read_pairings_locked()
+            validate_user_change(snapshot, (self.credentials.username,self.credentials.source), target, operation, role)
+            if before_dispatch is not None:
+                before_dispatch()
+            if self._should_yield is not None and self._should_yield():
+                error = NiceReadPreemptedError("Access change yielded before dispatch")
+                error.delivery = "not_sent"
+                raise error
+            kind = "USER_NEW" if operation == "approve" else "USER_EDIT"
+            response = self._signed_exchange_locked(kind,user_change_body(target,role))
+            parse_response(response,kind)
+            verified = self._read_pairings_locked()
+            current = verified.principal(*target.identity)
+            if current is None or current.role is not role:
+                raise NiceBidiConnectionError("Access mutation was acknowledged but readback did not confirm it")
+            return verified
+        return self._run_command_once(execute,before_dispatch=before_dispatch)
+
+    def identify_interface(self, *, before_dispatch=None):
+        def execute():
+            request_id = self._next_request_id()
+            xml = self._start_request(request_id,"IDENTIFY") + "</Request>\r\n"
+            parse_response(self._send_locked(xml,expected_type="IDENTIFY",expected_id=request_id),"IDENTIFY")
+        return self._run_command_once(execute,before_dispatch=before_dispatch)
+
+    def update_interface_name(self, name: str, *, before_dispatch=None) -> None:
         """Update the shared Wi-Fi interface name once."""
         validated = validate_interface_name(name)
         self._run_command_once(
             lambda: self._change_interface_locked(
                 build_update_name_body(validated)
-            )
+            ), before_dispatch=before_dispatch,
         )
 
-    def update_interface_clock(self, clock: NiceInterfaceClock) -> None:
+    def update_interface_clock(self, clock: NiceInterfaceClock, *, before_dispatch=None) -> None:
         """Update the shared Wi-Fi interface clock once."""
         body = build_update_clock_body(clock)
-        self._run_command_once(lambda: self._change_interface_locked(body))
+        self._run_command_once(lambda: self._change_interface_locked(body), before_dispatch=before_dispatch)
 
-    def reboot_interface(self) -> None:
+    def reboot_interface(self, *, before_dispatch=None) -> None:
         """Request one shared Wi-Fi interface reboot."""
         self._run_command_once(
-            lambda: self._change_interface_locked(build_reboot_body())
+            lambda: self._change_interface_locked(build_reboot_body()), before_dispatch=before_dispatch,
         )
 
-    def send_action(self, action: str) -> None:
+    def send_action(self, action: str, *, before_dispatch=None) -> None:
         """Send a high-level DoorAction command."""
         if action not in {"open", "stop", "close"}:
             raise ValueError("action must be open, stop, or close")
-        self._run_command_once(lambda: self._send_action_locked(action))
+        self._run_command_once(lambda: self._send_action_locked(action), before_dispatch=before_dispatch)
 
-    def send_dep_action(self, action: str) -> None:
+    def send_dep_action(self, action: str, *, before_dispatch=None) -> None:
         """Send a low-level DEP action command."""
         if action not in DEP_ACTION_COMMANDS:
             valid = ", ".join(sorted(DEP_ACTION_COMMANDS))
             raise ValueError(f"action must be one of: {valid}")
-        self._run_command_once(lambda: self._send_dep_action_locked(action))
+        self._run_command_once(lambda: self._send_dep_action_locked(action), before_dispatch=before_dispatch)
+
+    def send_t4_action(self, action: str, *, before_dispatch=None) -> None:
+        """Send a T4 action as the NHK `T4Action` service, the way MyNice Welcome drives IT4WIFI modules."""
+        if action not in DEP_ACTION_COMMANDS:
+            valid = ", ".join(sorted(DEP_ACTION_COMMANDS))
+            raise ValueError(f"action must be one of: {valid}")
+        self._run_command_once(lambda: self._send_t4_action_locked(action), before_dispatch=before_dispatch)
 
     def write_dmp_register(
         self,
@@ -326,7 +884,9 @@ class NiceBidiClient:
         value: int,
         *,
         size: int = 1,
-    ) -> None:
+        byte_order: str = "big",
+        before_dispatch: Callable[[], None] | None = None,
+    ) -> CommandReceipt:
         """Write a BusT4/DMP register."""
         if size < 1:
             raise ValueError("size must be at least 1")
@@ -334,9 +894,9 @@ class NiceBidiClient:
             raise ValueError("value must be non-negative")
         if value > (1 << (size * 8)) - 1:
             raise ValueError(f"value must fit in {size} byte(s)")
-        payload = value.to_bytes(size, "big")
-        self._run_command_once(
-            lambda: self._write_dmp_register_locked(group, parameter, payload)
+        payload = value.to_bytes(size, byte_order)
+        return self._run_command_once(
+            lambda: self._write_dmp_register_locked(group, parameter, payload), before_dispatch=before_dispatch
         )
 
     def test_connection(self) -> NiceBidiStatus:
@@ -344,7 +904,8 @@ class NiceBidiClient:
         try:
             return self.read_status()
         except NiceBidiConnectionError as err:
-            if nice_bidi_error_code(err) != "14":
+            error_code = nice_bidi_error_code(err)
+            if error_code not in DMP_STATUS_NHK_FALLBACK_ERROR_CODES:
                 raise
             info = self.read_info()
             if device_info_supports_nhk_status(info, self.device_id):
@@ -352,9 +913,12 @@ class NiceBidiClient:
                     return self.read_nhk_status()
                 except NiceBidiError:
                     _LOGGER.debug(
-                        "Nice NHK status validation failed after DMP Code 14",
+                        "Nice NHK status validation failed after DMP Code %s",
+                        error_code,
                         exc_info=True,
                     )
+            if error_code == "5":
+                raise err from None
             return NiceBidiStatus(
                 state=None,
                 position=None,
@@ -364,14 +928,47 @@ class NiceBidiClient:
                 registers={},
             )
 
-    def _run_with_reconnect(self, operation: Callable[[], Any]) -> Any:
+    def write_parameter(self, prepared: PreparedParameterWrite, *, before_dispatch: Callable[[], None] | None = None) -> CommandReceipt:
+        """Send the parameter engine's exact validated payload to its scoped target."""
+        target = prepared.address
+        if (target is None or target.device_id != self.device_id
+                or (target.address, target.endpoint, target.index) != (0, 3, None)
+                or (target.group, target.parameter) != (prepared.setting.group, prepared.setting.parameter)
+                or SETTINGS_BY_REGISTER.get((target.group, target.parameter)) != prepared.setting):
+            raise NiceParameterError("Prepared parameter has an incompatible target or definition")
+        if not prepared.payload or prepared.byte_order not in {"big", "little"}:
+            raise NiceParameterError("Prepared parameter has an invalid value format")
+        if prepared.payload != prepared.value.to_bytes(len(prepared.payload), prepared.byte_order):
+            raise NiceParameterError("Prepared parameter payload is inconsistent")
+        return self._run_command_once(
+            lambda: self._write_dmp_register_locked(target.group, target.parameter, prepared.payload),
+            before_dispatch=before_dispatch,
+        )
+
+    def _run_with_reconnect(self, operation: Callable[[], Any], *, preemptible: bool = False) -> Any:
         last_error: Exception | None = None
         with self._lock:
             for attempt in range(2):
                 try:
+                    if preemptible and self._should_yield is not None and self._should_yield():
+                        raise NiceReadPreemptedError("Read yielded before connecting")
                     self._ensure_connected_locked()
+                    if preemptible and self._should_yield is not None and self._should_yield():
+                        raise NiceReadPreemptedError("Read yielded after connecting")
                     return operation()
                 except (OSError, ssl.SSLError, NiceBidiConnectionError) as exc:
+                    if nice_bidi_error_code(exc) in {"3", "4"} and getattr(exc,"request_type",None) != "CONNECT":
+                        self._session_key = None
+                        self.session_state.invalidate(nice_bidi_error_code(exc))
+                        if attempt == 0 and self._transport is not None and self._transport.connected:
+                            self._connect_locked()
+                            continue
+                        raise NiceBidiAuthError("Session/signature verification was rejected after bounded recovery",layer="nhk",code=nice_bidi_error_code(exc),request_type="CONNECT") from exc
+                    if is_request_rejection(exc):
+                        raise
+                    if preemptible and self._should_yield is not None and self._should_yield():
+                        self._close_locked()
+                        raise NiceReadPreemptedError("Read reconnect yielded to urgent work") from exc
                     last_error = exc
                     self._close_locked()
                     if attempt == 0:
@@ -385,16 +982,34 @@ class NiceBidiClient:
             assert last_error is not None
             raise NiceBidiConnectionError(str(last_error)) from last_error
 
-    def _run_command_once(self, operation: Callable[[], Any]) -> Any:
+    def _run_command_once(self, operation: Callable[[], Any], *, before_dispatch: Callable[[], None] | None = None) -> Any:
         """Run a write once so an ambiguous response cannot duplicate movement."""
         with self._lock:
+            if before_dispatch is not None:
+                before_dispatch()
             try:
                 self._ensure_connected_locked()
+            except (NiceBidiError, OSError) as exc:
+                self._close_locked()
+                exc.delivery = "not_sent"
+                raise
+            if before_dispatch is not None:
+                try:
+                    before_dispatch()
+                except Exception as err:
+                    err.delivery = "not_sent"
+                    raise
+            try:
                 return operation()
             except NiceBidiAuthError:
                 self._close_locked()
                 raise
             except (OSError, ssl.SSLError, NiceBidiConnectionError) as exc:
+                if nice_bidi_error_code(exc) in {"3", "4"}:
+                    self._session_key = None
+                    self.session_state.invalidate(nice_bidi_error_code(exc))
+                if is_request_rejection(exc):
+                    raise
                 self._close_locked()
                 raise NiceBidiConnectionError(str(exc)) from exc
 
@@ -434,6 +1049,7 @@ class NiceBidiClient:
         raise NiceBidiConnectionError(str(last_error)) from last_error
 
     def _connect_locked(self) -> None:
+        self.session_state.before_connect()
         client_challenge = f"{secrets.randbits(32):08X}"
         xml = (
             self._start_request(0, "CONNECT")
@@ -446,17 +1062,27 @@ class NiceBidiClient:
         auth_match = re.search(r"<Authentication\b([^>]*)>", text)
         session_id = _attr(auth_match.group(1), "id") if auth_match else None
         if "<Error>" in text:
-            raise NiceBidiAuthError(_response_error_summary(response))
+            self.session_state.rejected(nice_bidi_error_code(text))
+            raise NiceBidiAuthError(_response_error_summary(response), layer="nhk",
+                                   code=nice_bidi_error_code(text), request_type="CONNECT")
         if not server_challenge or session_id is None:
             raise NiceBidiConnectionError(
                 "CONNECT response was empty or missing session data"
             )
 
-        self._session_id = int(session_id)
+        try:
+            parsed_session_id = int(session_id)
+            server_bytes = _reverse_hex(server_challenge)
+            if parsed_session_id < 0 or not server_bytes:
+                raise ValueError("Invalid session fields")
+        except ValueError as err:
+            raise NiceProtocolError("Invalid NHK session fields") from err
+        self._session_id = parsed_session_id
         self._sequence = 1
+        self.session_state.connected()
         self._session_key = _sha256(
             self.credentials.password,
-            _reverse_hex(server_challenge),
+            server_bytes,
             _reverse_hex(client_challenge),
         )
         _LOGGER.debug(
@@ -466,12 +1092,16 @@ class NiceBidiClient:
         )
 
     def _ensure_connected_locked(self) -> None:
+        # A failed reader means the peer already closed or reset the session.
+        # Reconnecting before the request is sent is safe even for commands.
         if (
             self._transport is not None
             and self._transport.connected
             and self._session_key is not None
+            and (self._dispatcher is None or self._dispatcher.failure is None)
         ):
             return
+        self.session_state.before_connect()
         self._close_locked()
         self._open_locked()
         self._connect_locked()
@@ -494,6 +1124,7 @@ class NiceBidiClient:
         self._session_key = None
         self._session_id = 0
         self._sequence = 1
+        self.session_state.closed()
 
     def _start_request(self, request_id: int, request_type: str) -> str:
         return (
@@ -536,6 +1167,7 @@ class NiceBidiClient:
         body: str = "",
         *,
         post_response_listen_seconds: float = 0.0,
+        interrupt: Callable[[], bool] | None = None,
     ) -> list[bytes]:
         xml, request_id = self._signed_request_with_id(request_type, body)
         return self._send_frames_locked(
@@ -543,6 +1175,7 @@ class NiceBidiClient:
             expected_type=request_type,
             expected_id=request_id,
             post_response_listen_seconds=post_response_listen_seconds,
+            interrupt=interrupt,
         )
 
     def _send_locked(
@@ -563,6 +1196,7 @@ class NiceBidiClient:
         expected_id: int | None,
         *,
         post_response_listen_seconds: float = 0.0,
+        interrupt: Callable[[], bool] | None = None,
     ) -> list[bytes]:
         dispatcher = self._dispatcher
         if dispatcher is None:
@@ -581,6 +1215,7 @@ class NiceBidiClient:
             expected_id=expected_id,
             timeout=self.timeout,
             post_response_listen_seconds=post_response_listen_seconds,
+            interrupt=interrupt,
         )
         if frames:
             _LOGGER.debug(
@@ -598,18 +1233,25 @@ class NiceBidiClient:
         return response_matches(response, expected_type, expected_id)
 
     def _send_action_locked(self, action: str) -> None:
+        self._send_service_locked("DoorAction", action)
+
+    def _send_t4_action_locked(self, action: str) -> None:
+        # MyNice Welcome AutomationAction: base64 of the 3-digit hex code, e.g. partial open 1 = "005" -> "MDA1"
+        code = base64.b64encode(f"{DEP_ACTION_COMMANDS[action]:03x}".encode()).decode()
+        self._send_service_locked("T4Action", code)
+
+    def _send_service_locked(self, service: str, value: str) -> None:
         body = (
             "<Devices>\r\n"
             f'<Device id="{self.device_id}">\r\n'
             "<Services>\r\n"
-            f"<DoorAction>{action}</DoorAction>\r\n"
+            f"<{service}>{value}</{service}>\r\n"
             "</Services>\r\n"
             "</Device>\r\n"
             "</Devices>\r\n"
         )
         response = self._signed_exchange_locked("CHANGE", body)
-        if "<Error>" in _printable(response):
-            raise NiceBidiConnectionError(_response_error_summary(response))
+        self._raise_response_error(response, "CHANGE")
 
     def _change_interface_locked(self, body: str) -> None:
         response = self._signed_exchange_locked("CHANGE", body)
@@ -624,16 +1266,95 @@ class NiceBidiClient:
             0x03,
             self.t4_timeout_ms,
         )
+        self._raise_response_error(response, "T4_REQUEST")
+
+    def _read_dmp_info_locked(
+        self, group: int, parameter: int, *, preemptible: bool = False
+    ) -> DmpInfo | None:
+        try:
+            value = self._read_dmp_value_locked(
+                group, parameter, flags=DMP_INFO_FLAGS, operation=0x09, preemptible=preemptible
+            )
+        except NiceProtocolError:
+            self.parameters.record_info(self.parameters.address(group, parameter), None, state=SupportState.INVALID)
+            raise
+        if value is None:
+            address = self.parameters.address(group, parameter)
+            if self.parameters.support_state(address, "info") is SupportState.UNKNOWN:
+                self.parameters.record_info(address, None, state=SupportState.UNAVAILABLE)
+            return None
+        info = decode_dmp_info(value)
+        self.parameters.record_info(self.parameters.address(group, parameter), info, raw=value,
+                                    state=SupportState.SUPPORTED if info else SupportState.INVALID)
+        return info
+
+    def _read_dmp_indexed_locked(
+        self, group: int, parameter: int, index: int, *, preemptible: bool = False
+    ) -> bytes | None:
+        return self._read_dmp_value_locked(
+            group, parameter, index=index, operation=0x19, preemptible=preemptible
+        )
+
+    def _read_dmp_value_locked(
+        self,
+        group: int,
+        parameter: int,
+        *,
+        operation: int,
+        flags: int = 0x99,
+        index: int | None = None,
+        preemptible: bool = False,
+    ) -> bytes | None:
+        """Send one DMP GET or INFO and return the value of the matching reply, or None."""
+        if preemptible and self._should_yield is not None and self._should_yield():
+            raise NiceReadPreemptedError("DMP read yielded to a pending command")
+        address = self.parameters.address(group, parameter, index=index)
+        info = self.parameters.info_for(address)
+        index_size = info.index_size if info and info.indexed else 1
+        response, plains = self._t4_request_locked(
+            "DMP",
+            build_dmp_read_frame(
+                *CONTROLLER_TARGET.as_tuple(), group, parameter, index, flags=flags, index_size=index_size
+            ),
+            *CONTROLLER_TARGET.as_tuple(),
+            self.t4_timeout_ms,
+        )
         if "<Error>" in _printable(response):
-            raise NiceBidiConnectionError(_response_error_summary(response))
+            self._raise_response_error(response, "T4_REQUEST")
+        for plain in plains:
+            try:
+                parsed = checked_dmp_reply(plain, target=CONTROLLER_TARGET.as_tuple(),
+                                           group=group, parameter=parameter, operation=operation)
+            except NiceResponseError as err:
+                if err.unsupported:
+                    if operation == 0x09:
+                        self.parameters.record_info(address, None, state=SupportState.UNSUPPORTED)
+                    else:
+                        self.parameters.record_support(address, "get", SupportState.UNSUPPORTED, error=err.code)
+                    return None
+                self.parameters.record_support(address, "info" if operation == 0x09 else "get",
+                    SupportState.UNAVAILABLE, error=err.code)
+                raise
+            if parsed is None:
+                continue
+            # an indexed reply starts with its element index; a late reply of another element is not it
+            if index is not None and not (parsed.value and len(parsed.value) >= index_size
+                                         and int.from_bytes(parsed.value[:index_size], "big") == index):
+                continue
+            if operation == 0x19:
+                self.parameters.observe(address, parsed.value)
+            return parsed.value
+        if operation == 0x19:
+            self.parameters.record_support(address, "get", SupportState.UNAVAILABLE, error="no_matching_reply")
+        return None
 
     def _write_dmp_register_locked(
         self,
         group: int,
         parameter: int,
         value: bytes,
-    ) -> None:
-        response, _ = self._t4_request_locked(
+    ) -> CommandReceipt:
+        response, plains = self._t4_request_locked(
             "DMP",
             build_dmp_write_frame(
                 *CONTROLLER_TARGET.as_tuple(),
@@ -644,8 +1365,30 @@ class NiceBidiClient:
             *CONTROLLER_TARGET.as_tuple(),
             self.t4_timeout_ms,
         )
-        if "<Error>" in _printable(response):
-            raise NiceBidiConnectionError(_response_error_summary(response))
+        self._raise_response_error(response, "T4_REQUEST")
+        address = self.parameters.address(group, parameter)
+        for plain in plains:
+            try:
+                parsed = checked_dmp_reply(plain, target=CONTROLLER_TARGET.as_tuple(),
+                                           group=group, parameter=parameter, operation=0x29)
+            except NiceResponseError as err:
+                self.parameters.record_support(address, "set",
+                    SupportState.UNSUPPORTED if err.unsupported else SupportState.SUPPORTED, error=err.code)
+                raise
+            if parsed is not None:
+                self.parameters.record_support(address, "set", SupportState.SUPPORTED)
+                return CommandReceipt()
+        if plains:
+            raise NiceProtocolError("No matching controller acknowledgement for DMP write")
+        return CommandReceipt(CommandAcknowledgement.UNKNOWN)
+
+    @staticmethod
+    def _raise_response_error(response: bytes, request_type: str) -> None:
+        if "<Error>" not in _printable(response):
+            return
+        code = nice_bidi_error_code(_printable(response)) or "unknown"
+        raise NiceResponseError(_response_error_summary(response), layer=ProtocolLayer.NHK,
+                                code=code, request_type=request_type, unsupported=code == "5")
 
     def _read_dmp_register_locked(
         self,
@@ -666,7 +1409,7 @@ class NiceBidiClient:
         )
         if "<Error>" in _printable(response):
             if required:
-                raise NiceBidiConnectionError(_response_error_summary(response))
+                self._raise_response_error(response, "T4_REQUEST")
             _LOGGER.debug(
                 "Optional Nice DMP register read failed daddr=%02X dendpoint=%02X register=%02X/%02X: %s",
                 daddr,
@@ -677,37 +1420,87 @@ class NiceBidiClient:
             )
             return
         for plain in plains:
-            parsed = decode_dmp_response(plain)
-            parsed_group = parsed.group
-            parsed_parameter = parsed.parameter
-            if parsed_group is None or parsed_parameter is None:
+            address = self.parameters.address(group, parameter, target=(daddr, dendpoint))
+            try:
+                parsed = checked_dmp_reply(plain, target=(daddr, dendpoint), group=group,
+                                           parameter=parameter, operation=0x19)
+            except NiceResponseError as err:
+                self.parameters.record_support(address, "get",
+                    SupportState.UNSUPPORTED if err.unsupported else SupportState.UNAVAILABLE, error=err.code)
+                if err.unsupported or not required:
+                    return
+                raise
+            if parsed is None:
                 continue
-            key = f"{parsed_group:02X}/{parsed_parameter:02X}"
+            key = f"{group:02X}/{parameter:02X}"
             if (daddr, dendpoint) != CONTROLLER_TARGET.as_tuple():
                 key = f"{key}@{daddr:02X}.{dendpoint:02X}"
             registers[key] = parsed
+            self.parameters.observe(address, parsed.value)
+            return
+        if required:
+            raise NiceProtocolError("No matching DMP register reply")
 
-    def _read_status_locked(self, *, include_extended: bool = False) -> NiceBidiStatus:
+    def _read_status_locked(
+        self,
+        *,
+        include_extended: bool = False,
+        preemptible: bool = False,
+        extra_registers: tuple[tuple[int, int], ...] = (),
+    ) -> NiceBidiStatus:
         registers: dict[str, DmpResponse] = {}
         profiles = [CORE_STATUS_PROFILE]
         if include_extended:
             profiles.extend((EXTENDED_CONTROLLER_PROFILE, OXI_INFO_PROFILE))
-        for profile in profiles:
-            for group, parameter in profile.registers:
-                self._read_dmp_register_locked(
-                    registers,
-                    *profile.target.as_tuple(),
-                    group,
-                    parameter,
-                    required=profile.required,
+        reads = [
+            (profile.target.as_tuple(), group, parameter, profile.required)
+            for profile in profiles
+            for group, parameter in profile.registers
+        ]
+        covered = {(target, group, parameter) for target, group, parameter, _ in reads}
+        for group, parameter in extra_registers:
+            identity = (CONTROLLER_TARGET.as_tuple(), group, parameter)
+            if identity not in covered:
+                reads.append((*identity, False))
+                covered.add(identity)
+        for target, group, parameter, required in reads:
+            if preemptible and self._should_yield is not None and self._should_yield():
+                raise NiceReadPreemptedError("status read yielded to a pending command")
+            self._read_dmp_register_locked(registers, *target, group, parameter, required=required)
+        status = status_from_dmp_registers(registers)
+        values = {}
+        for key, parsed in registers.items():
+            if "@" in key:
+                continue
+            setting = SETTINGS_BY_REGISTER.get((parsed.group, parsed.parameter))
+            if setting and setting.legacy_status:
+                observation = self.parameters.observe(self.parameters.address(setting.group, setting.parameter), parsed.value)
+                values[setting.key] = (
+                    bool(observation.raw_value) if setting.kind == "boolean" and observation.raw_value is not None
+                    else observation.raw_value
                 )
-        return status_from_dmp_registers(registers)
+        times = {}
+        bindings = {**STATUS_FIELD_REGISTERS, **CORE_FIELD_REGISTERS, "position": "04/11"}
+        for name, key in bindings.items():
+            if key not in registers:
+                continue
+            group, parameter = (int(x, 16) for x in key.split("/"))
+            observation = self.parameters.observation_for(self.parameters.address(group, parameter))
+            if observation:
+                times[name] = observation.monotonic
+        return replace(status, observation_times=times, **values)
 
-    def _read_nhk_status_locked(self) -> NiceBidiStatus:
+    def _read_nhk_status_locked(self, *, preemptible: bool = False) -> NiceBidiStatus:
+        interrupt = self._should_yield if preemptible else None
         frames = self._signed_exchange_frames_locked(
             "STATUS",
             post_response_listen_seconds=NHK_STATUS_POST_RESPONSE_LISTEN_SECONDS,
+            interrupt=interrupt,
         )
+        if interrupt is not None and interrupt():
+            # The window may have closed before DoorStatus arrived; later
+            # frames are applied as events and the command refreshes status.
+            raise NiceReadPreemptedError("status read yielded to a pending command")
         for frame in frames:
             if "<Error>" in _printable(frame):
                 raise NiceBidiConnectionError(_response_error_summary(frame))
@@ -731,6 +1524,23 @@ class NiceBidiClient:
         if "<Error>" in _printable(response):
             raise NiceBidiConnectionError(_response_error_summary(response))
         return parse_logs_xml(_xml_payload(response))
+
+    def _read_t4_logs_locked(
+        self, max_rows: int, *, preemptible: bool = False
+    ) -> tuple[ControllerHistoryRow, ...]:
+        if preemptible and self._should_yield is not None and self._should_yield():
+            raise NiceReadPreemptedError("history read yielded to a pending command")
+        response = self._signed_exchange_locked(
+            "T4_LOGS",
+            build_t4_logs_body(self.device_id, max_rows),
+        )
+        # A rejected or malformed reply must not drop a working session.
+        if "<Error>" in _printable(response):
+            raise NiceUnsupportedError(_response_error_summary(response))
+        try:
+            return parse_t4_logs_xml(_xml_payload(response))
+        except NiceProtocolError as err:
+            raise NiceUnsupportedError(str(err)) from err
 
     def _read_groups_locked(self) -> NiceGroupSnapshot:
         response = self._signed_exchange_locked("GROUPS")

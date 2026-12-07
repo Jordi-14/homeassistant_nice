@@ -10,7 +10,7 @@
         },
         "data_description": {
           "connection_mode": "Com ha d'accedir Home Assistant a aquest dispositiu Nice. Només es mostren els modes compatibles amb aquesta versió.",
-          "credential_source": "Introdueix les credencials NHK manualment o importa-les durant una sessió única de MyNice."
+          "credential_source": "Introdueix credencials NHK existents, importa-les de MyNice, vincula el mòdul directament o inspecciona una interfície de configuració."
         }
       },
       "cloud_auth": {
@@ -47,7 +47,8 @@
           "relay_host": "Nom d'amfitrió del relé Nice",
           "relay_port": "Port del relé Nice",
           "device_id": "ID del dispositiu",
-          "t4_timeout_ms": "Temps d'espera T4 en mil·lisegons"
+          "t4_timeout_ms": "Temps d'espera T4 en mil·lisegons",
+          "legacy_local_tls": "Compatibilitat TLS local per a dispositius antics"
         },
         "data_description": {
           "name": "Nom visible d'aquesta porta a Home Assistant.",
@@ -56,7 +57,8 @@
           "relay_host": "Nom d'amfitrió del relé d'Internet. TLS xifra el trànsit, però la verificació del certificat i del nom d'amfitrió està desactivada perquè el relé Nice utilitza un certificat autosignat.",
           "relay_port": "Port TLS del relé d'Internet. El valor predeterminat és 7890.",
           "device_id": "ID de dispositiu NHK que es vol controlar. Mantén 1 excepte si estàs diagnosticant un altre dispositiu.",
-          "t4_timeout_ms": "Temps d'espera enviat dins de les sol·licituds T4 locals, en mil·lisegons."
+          "t4_timeout_ms": "Temps d'espera enviat dins de les sol·licituds T4 locals, en mil·lisegons.",
+          "legacy_local_tls": "Activa-ho només per a una interfície local antiga que no pugui completar la connexió TLS normal. No afecta les connexions al núvol."
         }
       },
       "local": {
@@ -80,7 +82,7 @@
           "target_mac": "Adreça MAC de la interfície extreta de les credencials de MyNice.",
           "username": "Nom d'usuari NHK extret de les credencials de MyNice.",
           "password": "Contrasenya NHK hexadecimal de 64 caràcters extreta de les credencials de MyNice.",
-          "advanced": "Configura l'ID d'origen/controlador, el port, l'ID del dispositiu o el temps d'espera T4."
+          "advanced": "Configura l'ID d'origen/controlador, el port, l'ID del dispositiu, el temps d'espera T4 o la compatibilitat TLS local per a dispositius antics."
         }
       },
       "local_advanced": {
@@ -90,13 +92,15 @@
           "source_id": "ID d'origen/controlador",
           "port": "Port",
           "device_id": "ID del dispositiu",
-          "t4_timeout_ms": "Temps d'espera T4 en mil·lisegons"
+          "t4_timeout_ms": "Temps d'espera T4 en mil·lisegons",
+          "legacy_local_tls": "Compatibilitat TLS local per a dispositius antics"
         },
         "data_description": {
           "source_id": "ID d'origen/controlador extret de les credencials de MyNice. Deixa'l buit per utilitzar el nom d'usuari.",
           "port": "Port TLS local de la interfície Nice. El valor predeterminat és 443.",
           "device_id": "ID de dispositiu NHK que es vol controlar. Mantén 1 excepte si estàs diagnosticant un altre dispositiu.",
-          "t4_timeout_ms": "Temps d'espera enviat dins de les sol·licituds T4 locals, en mil·lisegons."
+          "t4_timeout_ms": "Temps d'espera enviat dins de les sol·licituds T4 locals, en mil·lisegons.",
+          "legacy_local_tls": "Activa-ho només per a una interfície local antiga que no pugui completar la connexió TLS normal. La configuració TLS normal continua sent la predeterminada."
         }
       },
       "zeroconf_confirm": {
@@ -112,7 +116,7 @@
           "name": "Nom visible d'aquesta porta a Home Assistant.",
           "username": "Nom d'usuari NHK extret de les credencials de MyNice.",
           "password": "Contrasenya NHK hexadecimal de 64 caràcters extreta de les credencials de MyNice.",
-          "advanced": "Configura l'ID d'origen/controlador, el port, l'ID del dispositiu o el temps d'espera T4."
+          "advanced": "Configura l'ID d'origen/controlador, el port, l'ID del dispositiu, el temps d'espera T4 o la compatibilitat TLS local per a dispositius antics."
         }
       },
       "reauth_confirm": {
@@ -130,7 +134,8 @@
           "password": "Contrasenya NHK en hexadecimal",
           "source_id": "ID d'origen/controlador",
           "device_id": "ID del dispositiu",
-          "t4_timeout_ms": "Temps d'espera T4 en mil·lisegons"
+          "t4_timeout_ms": "Temps d'espera T4 en mil·lisegons",
+          "legacy_local_tls": "Compatibilitat TLS local per a dispositius antics"
         },
         "data_description": {
           "name": "Nom visible d'aquesta porta a Home Assistant.",
@@ -143,7 +148,8 @@
           "password": "Contrasenya NHK hexadecimal de 64 caràcters extreta de les credencials de MyNice.",
           "source_id": "ID d'origen/controlador extret de les credencials de MyNice. Deixa'l buit per utilitzar el nom d'usuari.",
           "device_id": "ID de dispositiu NHK que es vol controlar. Mantén 1 excepte si estàs diagnosticant un altre dispositiu.",
-          "t4_timeout_ms": "Temps d'espera enviat dins de les sol·licituds T4 locals, en mil·lisegons."
+          "t4_timeout_ms": "Temps d'espera enviat dins de les sol·licituds T4 locals, en mil·lisegons.",
+          "legacy_local_tls": "Activa-ho només per a una interfície local antiga que no pugui completar la connexió TLS normal. No afecta les connexions al núvol."
         }
       },
       "reconfigure": {
@@ -161,7 +167,8 @@
           "password": "Contrasenya NHK en hexadecimal",
           "source_id": "ID d'origen/controlador",
           "device_id": "ID del dispositiu",
-          "t4_timeout_ms": "Temps d'espera T4 en mil·lisegons"
+          "t4_timeout_ms": "Temps d'espera T4 en mil·lisegons",
+          "legacy_local_tls": "Compatibilitat TLS local per a dispositius antics"
         },
         "data_description": {
           "name": "Nom visible d'aquesta porta a Home Assistant.",
@@ -174,8 +181,46 @@
           "password": "Contrasenya NHK hexadecimal de 64 caràcters extreta de les credencials de MyNice.",
           "source_id": "ID d'origen/controlador extret de les credencials de MyNice. Deixa'l buit per utilitzar el nom d'usuari.",
           "device_id": "ID de dispositiu NHK que es vol controlar. Mantén 1 excepte si estàs diagnosticant un altre dispositiu.",
-          "t4_timeout_ms": "Temps d'espera enviat dins de les sol·licituds T4 locals, en mil·lisegons."
+          "t4_timeout_ms": "Temps d'espera enviat dins de les sol·licituds T4 locals, en mil·lisegons.",
+          "legacy_local_tls": "Activa-ho només per a una interfície local antiga que no pugui completar la connexió TLS normal. No afecta les connexions al núvol."
         }
+      },
+      "pairing": {
+        "title": "Vincula el mòdul directament",
+        "description": "Tria primer usuari només si el mòdul encara no està vinculat i introdueix el codi imprès. Si ja està configurat, sol·licita accés i demana a un administrador que l’aprovi a MyNice. Aquesta acció crea explícitament un usuari al mòdul i mai el restableix. Cal una adreça TLS local accessible. La configuració requereix permisos d’administrador; els usuaris normals poden accionar la porta.",
+        "data": {
+          "name": "Nom",
+          "host": "Adreça IP o nom del mòdul",
+          "port": "Port TLS",
+          "target_mac": "Adreça MAC del mòdul",
+          "enrollment_kind": "Estat de la instal·lació",
+          "setup_code": "Codi imprès (només primer usuari)",
+          "legacy_local_tls": "Compatibilitat TLS local antiga",
+          "confirm_enrollment": "Crea o reprèn aquesta sol·licitud d’accés de Home Assistant"
+        }
+      },
+      "pairing_wait": {
+        "title": "Comprova l’aprovació del mòdul",
+        "description": "S’ha desat la mateixa identitat d’accés. Aprova la sol·licitud de Home Assistant a MyNice amb un compte administrador existent i prem Envia per comprovar-la amb VERIFY. No es torna a enviar PAIR. Si la transmissió es va interrompre, conserva aquesta identitat i comprova-la abans d’utilitzar un altre mètode. Cal un permís actiu i una contrasenya de dispositiu completa per acabar."
+      },
+      "pairing_finish": {
+        "title": "Valida l’accés aprovat",
+        "description": "El mòdul ha retornat un permís actiu i una contrasenya de dispositiu. Prem Envia per repetir la prova de connexió. No es tornarà a enviar la sol·licitud de vinculació."
+      },
+      "network_probe": {
+        "title": "Inspecciona una interfície de configuració",
+        "description": "Llegeix WNC INFO i SCAN en un punt d’accés del mòdul accessible des de Home Assistant. Introdueix el port TLS indicat a la documentació o descobert a la xarxa. No connecta el mòdul a cap xarxa ni desa contrasenyes. La configuració Wi-Fi està bloquejada fins que es verifiquin l’estat del punt d’accés, la identitat i la recuperació. S’exclouen els mòduls ja configurats.",
+        "data": {
+          "host": "Adreça IP o nom del punt d’accés",
+          "port": "Port TLS del punt d’accés",
+          "target_mac": "Adreça MAC del mòdul",
+          "legacy_local_tls": "Compatibilitat TLS local antiga",
+          "confirm_probe": "Llegeix la informació de configuració i cerca xarxes disponibles"
+        }
+      },
+      "network_results": {
+        "title": "Resultat de la inspecció",
+        "description": "Model indicat: {model}. Xarxes trobades: {networks}. No s’han recollit credencials ni s’ha canviat la xarxa. La configuració Wi-Fi està bloquejada fins a verificar l’estat del punt d’accés i la recuperació. Continua per triar un altre mètode."
       }
     },
     "error": {
@@ -195,7 +240,20 @@
       "invalid_protocol": "El dispositiu ha retornat una resposta de protocol local malformada o no compatible.",
       "unsupported_device": "El dispositiu s'ha autenticat però no exposa un protocol de control local compatible.",
       "unknown": "Error inesperat",
-      "wrong_device": "L'adreça MAC no coincideix amb aquesta interfície Nice configurada."
+      "wrong_device": "L'adreça MAC no coincideix amb aquesta interfície Nice configurada.",
+      "enrollment_confirmation_required": "Confirma la sol·licitud d’accés abans d’enviar-la.",
+      "invalid_enrollment_kind": "Tria la vinculació del primer usuari o una sol·licitud d’accés.",
+      "setup_code_required": "Introdueix el codi imprès per vincular el primer usuari.",
+      "enrollment_rejected": "El mòdul ha rebutjat la vinculació. Comprova l’estat i els requisits d’aprovació.",
+      "pairing_not_approved": "El mòdul encara no ha retornat un permís actiu i una contrasenya completa.",
+      "pairing_verification_failed": "No s’ha pogut verificar l’aprovació. Conserva la identitat desada i torna-ho a comprovar.",
+      "first_user_admin_not_confirmed": "La vinculació del primer usuari no ha confirmat permisos d’administrador. Comprova l’estat del mòdul.",
+      "pairing_connection_not_ready": "Les credencials encara no permeten connectar. Comprova l’adreça i les sessions de les apps i repeteix la validació.",
+      "pairing_identity_rejected": "El mòdul ha rebutjat la identitat (codi 1). Pot estar relacionat amb credencials, aprovació, microprogramari o sessions; la causa exacta és desconeguda. No es vincula ni es restableix automàticament.",
+      "network_probe_confirmation_required": "Confirma la inspecció de només lectura.",
+      "network_probe_failed": "No s’ha pogut inspeccionar la interfície. Comprova l’adreça, el port TLS i la connexió.",
+      "enrollment_storage_unavailable": "No s’ha pogut conservar la identitat de vinculació. Comprova l’emmagatzematge de Home Assistant abans de tornar-ho a provar.",
+      "invalid_setup_code": "El format del codi imprès no és vàlid."
     },
     "abort": {
       "all_accessories_configured": "Totes les interfícies Nice retornades per aquest compte ja estan configurades",
@@ -207,14 +265,18 @@
       "reauth_successful": "Reautenticació correcta",
       "reconfigure_successful": "Reconfiguració correcta",
       "unsupported_device": "Aquesta família de productes Nice encara no té un transport compatible",
-      "unsupported_service": "Aquest servei de xarxa Nice no és compatible"
+      "unsupported_service": "Aquest servei de xarxa Nice no és compatible",
+      "pairing_requires_local": "La vinculació directa requereix connexió local. Per al mode només núvol utilitza credencials manuals o la importació de MyNice.",
+      "pairing_identity_unavailable": "No hi ha una identitat de vinculació disponible. Torna a iniciar la configuració per recuperar la mateixa identitat."
     }
   },
   "selector": {
     "credential_source": {
       "options": {
         "manual": "Introdueix les credencials NHK manualment",
-        "mynice": "Importació única de MyNice"
+        "mynice": "Importació única de MyNice",
+        "direct_pair": "Vinculació directa del mòdul",
+        "network_setup": "Inspecció de la configuració Wi-Fi de només lectura"
       }
     },
     "connection_mode": {
@@ -223,6 +285,411 @@
         "local_only": "Completament local",
         "cloud_only": "Completament al núvol"
       }
+    },
+    "enrollment_kind": {
+      "options": {
+        "first_user": "Primer usuari d’un mòdul sense vincular",
+        "request_access": "Sol·licitar accés a un administrador existent"
+      }
+    },
+    "module_role": {
+      "options": {
+        "admin": "Administrador",
+        "user": "Usuari",
+        "disable": "Desactivat",
+        "wait": "Pendent d’aprovació"
+      }
+    }
+  },
+  "issues": {
+    "controller_limits_changed": {
+      "title": "El controlador de la porta ha canviat els seus límits de recorregut",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Accepta els nous límits del recorregut",
+            "description": "La posició d'obertura del controlador ha baixat de {previous} a {current}. Això pot passar després d'una aturada anormal. La posició que mostra Home Assistant segueix el controlador. Comproveu la porta amb l'aplicació original. Si el recorregut no és correcte, demaneu a l'instal·lador que comprovi les posicions del controlador i no envieu aquest formulari. Envieu-ho només si l'instal·lador ha canviat el recorregut a propòsit. La posició d'obertura actual passarà a ser la nova referència."
+          }
+        },
+        "abort": {
+          "not_loaded": "L'entrada de Nice no està carregada o encara no té posició d'obertura. Torneu-ho a provar més tard."
+        }
+      }
+    }
+  },
+  "entity": {
+    "select": {
+      "photo_close_mode": {
+        "name": "Mode de tancament després de foto",
+        "state": {
+          "code_16": "Obrir completament",
+          "code_17": "Obrir fins a l’alliberament",
+          "code_18": "Aturar",
+          "code_19": "Obrir completament 2"
+        }
+      },
+      "always_close_mode": {
+        "name": "Mode de tancament permanent",
+        "state": {
+          "code_32": "Tancar sempre",
+          "code_33": "Conservar tancament"
+        }
+      }
+    },
+    "number": {
+      "controller_parameter_value": {
+        "name": "{parameter} (unitats físiques)"
+      }
+    },
+    "sensor": {
+      "diagnostic_counters": {
+        "name": "Comptadors i manteniment de la central",
+        "state": {
+          "available": "Disponible",
+          "not_read": "Sense lectura o valor",
+          "unsupported": "Operació no compatible",
+          "blocked": "Format no verificat",
+          "stale": "Historial antic",
+          "all_zero_unverified": "Historial de zeros, validesa desconeguda",
+          "reported_slots": "Entrades d’historial reportades"
+        }
+      },
+      "diagnostic_bluebus": {
+        "name": "Diagnòstic BlueBus",
+        "state": {
+          "available": "Disponible",
+          "not_read": "Sense lectura o valor",
+          "unsupported": "Operació no compatible",
+          "blocked": "Format no verificat",
+          "stale": "Historial antic",
+          "all_zero_unverified": "Historial de zeros, validesa desconeguda",
+          "reported_slots": "Entrades d’historial reportades"
+        }
+      },
+      "diagnostic_io": {
+        "name": "Entrades i sortides de la central",
+        "state": {
+          "available": "Disponible",
+          "not_read": "Sense lectura o valor",
+          "unsupported": "Operació no compatible",
+          "blocked": "Format no verificat",
+          "stale": "Historial antic",
+          "all_zero_unverified": "Historial de zeros, validesa desconeguda",
+          "reported_slots": "Entrades d’historial reportades"
+        }
+      },
+      "diagnostic_hardware": {
+        "name": "Diagnòstic del motor i alimentació",
+        "state": {
+          "available": "Disponible",
+          "not_read": "Sense lectura o valor",
+          "unsupported": "Operació no compatible",
+          "blocked": "Format no verificat",
+          "stale": "Historial antic",
+          "all_zero_unverified": "Historial de zeros, validesa desconeguda",
+          "reported_slots": "Entrades d’historial reportades"
+        }
+      },
+      "diagnostic_maneuvers": {
+        "name": "Evidència de l’historial de maniobres",
+        "state": {
+          "available": "Disponible",
+          "not_read": "Sense lectura o valor",
+          "unsupported": "Operació no compatible",
+          "blocked": "Format no verificat",
+          "stale": "Historial antic",
+          "all_zero_unverified": "Historial de zeros, validesa desconeguda",
+          "reported_slots": "Entrades d’historial reportades"
+        }
+      },
+      "diagnostic_inverter": {
+        "name": "Diagnòstic de l’inversor",
+        "state": {
+          "available": "Disponible",
+          "not_read": "Sense lectura o valor",
+          "unsupported": "Operació no compatible",
+          "blocked": "Format no verificat",
+          "stale": "Historial antic",
+          "all_zero_unverified": "Historial de zeros, validesa desconeguda",
+          "reported_slots": "Entrades d’historial reportades"
+        }
+      },
+      "diagnostic_advanced_history": {
+        "name": "Historial avançat",
+        "state": {
+          "available": "Disponible",
+          "not_read": "Sense lectura o valor",
+          "unsupported": "Operació no compatible",
+          "blocked": "Format no verificat",
+          "stale": "Historial antic",
+          "all_zero_unverified": "Historial de zeros, validesa desconeguda",
+          "reported_slots": "Entrades d’historial reportades"
+        }
+      },
+      "module_access_role": {
+        "name": "Permís del mòdul",
+        "state": {
+          "admin": "Administrador",
+          "user": "Usuari",
+          "disable": "Desactivat",
+          "wait": "Pendent d’aprovació",
+          "unverified": "Sense verificar"
+        }
+      },
+      "installer_procedure_state": {
+        "name": "Procediment d’instal·lació",
+        "state": {
+          "idle": "Inactiu",
+          "preparing": "Preparant",
+          "running": "En curs",
+          "completed": "Completat",
+          "acknowledged": "Ordre acceptada",
+          "cancelled": "Cancel·lat",
+          "failed": "Fallat",
+          "interrupted": "Interromput",
+          "needs_recovery": "Cal revisar la recuperació",
+          "recovery_acknowledged": "Recuperació reconeguda"
+        }
+      },
+      "advertised_devices": {
+        "name": "Dispositius anunciats"
+      },
+      "nice_automation_inspection": {
+        "name": "Inspecció d’automatitzacions Nice",
+        "state": {
+          "not_inspected": "Sense inspeccionar",
+          "records_found": "Registres trobats",
+          "no_records_reported": "Cap registre informat",
+          "partial": "Parcial",
+          "failed": "Fallada de la inspecció"
+        }
+      },
+      "diagnostic_automation_state": {
+        "name": "Estat del controlador",
+        "state": {
+          "available": "Disponible",
+          "not_read": "Sense lectura o valor",
+          "unsupported": "Operació no compatible",
+          "blocked": "Format no verificat",
+          "stale": "Lectura antiga o en conflicte",
+          "all_zero_unverified": "Historial de zeros, validesa desconeguda",
+          "reported_slots": "Entrades d’historial reportades"
+        }
+      },
+      "diagnostic_controller_menu": {
+        "name": "Permisos del menú del controlador",
+        "state": {
+          "available": "Disponible",
+          "not_read": "Sense lectura o valor",
+          "unsupported": "Operació no compatible",
+          "blocked": "Format no verificat",
+          "stale": "Lectura del menú antiga",
+          "all_zero_unverified": "Historial de zeros, validesa desconeguda",
+          "reported_slots": "Entrades d’historial reportades",
+          "controls_disabled": "Controls Pro desactivats",
+          "admin_required": "Cal accés d’administrador verificat"
+        }
+      },
+      "diagnostic_receiver": {
+        "name": "Diagnòstic del receptor",
+        "state": {
+          "available": "Disponible",
+          "not_read": "Sense lectura o valor",
+          "unsupported": "Operació no compatible",
+          "blocked": "Format no verificat",
+          "stale": "Historial antic",
+          "all_zero_unverified": "Historial de zeros, validesa desconeguda",
+          "reported_slots": "Entrades d’historial reportades",
+          "partial": "Algunes dades no estan disponibles"
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Accés al mòdul Nice",
+        "menu_options": {
+          "inspect_users": "Inspecciona usuaris i permisos",
+          "approve_user": "Aprova un usuari pendent",
+          "edit_user": "Canvia el permís d’un altre usuari",
+          "identify": "Identifica la interfície",
+          "network_setup": "Disponibilitat de configuració Wi-Fi",
+          "ownership": "Disponibilitat de propietat i eliminació",
+          "installer": "Procediments d’instal·lació i dispositius",
+          "installer_recovery": "Revisa una operació interrompuda",
+          "installer_cancel": "Sol·licita cancel·lació d’un procediment",
+          "ecosystem": "HA i automatitzacions Nice existents",
+          "pro_controls": "Controls Pro",
+          "receiver": "Receptor i comandaments"
+        }
+      },
+      "inspect_users": {
+        "title": "Accés al mòdul",
+        "description": "Permís de la integració: {role}. Registres aprovats: {users}. Sol·licituds pendents: {pending}. Administradors: {admins}. Els permisos són del mòdul, no de propietat al núvol. Els identificadors no s’exporten als diagnòstics. Continua per tornar al menú.\n\n{records}"
+      },
+      "approve_user": {
+        "title": "Aprova una sol·licitud pendent",
+        "description": "Tria una sol·licitud existent per aprovar-la com a usuari normal. Comprova la persona i el dispositiu abans de continuar.",
+        "data": {
+          "target": "Sol·licitud pendent"
+        }
+      },
+      "edit_user": {
+        "title": "Canvia un permís del mòdul",
+        "description": "Tria un altre registre aprovat. Desactivar un usuari no elimina el registre ni transfereix la propietat al núvol. No es pot canviar l’accés actual de Home Assistant.",
+        "data": {
+          "target": "Usuari del mòdul",
+          "role": "Permís nou"
+        }
+      },
+      "confirm_access": {
+        "title": "Confirma el canvi de permís",
+        "description": "Vols canviar {target} al permís {role}? Es tornaran a verificar la llista completa i el teu permís d’administrador just abans d’enviar-lo. Es llegirà el resultat i no es repetirà automàticament un canvi incert.",
+        "data": {
+          "confirm": "Aplica aquest canvi de permís"
+        }
+      },
+      "identify": {
+        "title": "Identifica el mòdul",
+        "description": "Prem Envia per enviar una petició IDENTIFY amb la porta confirmada com a aturada. L’efecte visible depèn del mòdul. No s’ordena cap moviment de la porta."
+      },
+      "installer": {
+        "title": "Procediments d’instal·lació",
+        "description": "Tria una inspecció o un procediment. Les operacions sense transaccions i recuperació verificades mostren els detalls que falten abans de qualsevol accés al dispositiu. Aprendre posicions al controlador és diferent de calibrar l’animació de HA.",
+        "data": {
+          "procedure": "Procediment"
+        }
+      },
+      "installer_action": {
+        "title": "{operation}",
+        "description": "{details}",
+        "data": {
+          "confirm": "He revisat els requisits i vull executar aquesta operació"
+        }
+      },
+      "installer_result": {
+        "title": "{operation}",
+        "description": "{summary}"
+      },
+      "installer_recovery": {
+        "title": "Revisa una operació interrompuda",
+        "description": "Comprova primer l’estat del mòdul amb l’app del fabricant. Aquesta confirmació només pot retirar el bloqueig d’un reinici d’interfície després d’una inspecció i verificació d’administrador noves. No es repeteix l’ordre i no s’afirma que el reinici anterior s’hagi produït. Les altres operacions requereixen la recuperació específica del model.",
+        "data": {
+          "confirm": "He comprovat el mòdul i vull reconèixer l’estat pendent"
+        }
+      },
+      "installer_cancel": {
+        "title": "Sol·licita cancel·lació",
+        "description": "Només s’atura el procediment en un límit verificat entre passos. No s’envia cap ordre d’avortament suposada. Una ordre irreversible ja enviada no es pot desfer cancel·lant HA."
+      },
+      "ecosystem": {
+        "title": "HA i Nice",
+        "menu_options": {
+          "ecosystem_cloud": "Inspecciona registres Nice al núvol",
+          "ecosystem_report": "Mostra l’última inspecció",
+          "ecosystem_ha": "Què gestiona HA i què gestiona l’app",
+          "ecosystem_controller": "Revisa el tancament automàtic del controlador",
+          "ecosystem_core": "Disponibilitat de lectura CORE real"
+        }
+      },
+      "ecosystem_cloud": {
+        "title": "Inspecció de només lectura",
+        "description": "Opcional: inicia una sessió MyNice temporal per llegir els registres d’escenes, regles i temporitzadors d’aquest accessori. No s’importa, modifica ni executa res. No es conserven credencials, tokens ni galetes del compte. Els noms i horaris només es mostren aquí; els diagnòstics exporten recomptes. Aquesta consulta és independent de la connexió local o de reserva.",
+        "data": {
+          "account": "Compte MyNice",
+          "account_password": "Contrasenya MyNice",
+          "confirm": "Autoritzo aquesta inspecció temporal de només lectura a Nice"
+        }
+      },
+      "ecosystem_report": {
+        "title": "Última inspecció Nice",
+        "description": "Captura: {captured_at}. Estat: {state}. Error de l’últim intent: {last_error}.\n\nSón registres del núvol, no una prova de l’execució actual al CORE. Els codis d’estat, hores i repeticions es mostren tal com els informa Nice; no s’ha verificat la zona horària ni s’han comparat les automatitzacions de HA. Revisa possibles coincidències a l’app abans de crear l’equivalent a HA. No es modifica ni s’executa cap registre.\n\n{records}\n\nL’abast és l’accessori/passarel·la configurat; els registres poden fer referència a altres dispositius connectats. No s’ha verificat la correspondència amb aquesta porta concreta."
+      },
+      "ecosystem_ha": {
+        "title": "HA continua sent el responsable",
+        "description": "Fes servir les àrees, plantes, taulers, grups, escenes/scripts, horaris, automatitzacions, notificacions i usuaris natius de HA. Nice només exposa controls, mesures i esdeveniments verificats. No importa ni sincronitza recursos de MyNice, ni crea un segon planificador. La propietat, les invitacions, l’edició de recursos Nice existents i la vinculació de serveis del fabricant es gestionen a l’app. Els permisos del mòdul, del compte Nice i dels usuaris HA són independents."
+      },
+      "ecosystem_controller": {
+        "title": "Comportament propi del controlador",
+        "description": "Valors que HA ja ha llegit al controlador. No es fa cap consulta nova ni es modifica res. Un valor desconegut no significa desactivat. Aquestes funcions poden actuar sense HA; revisa si tens una automatització HA equivalent abans de canviar res. No s’ha establert cap conflicte.\n\n{records}"
+      },
+      "ecosystem_core": {
+        "title": "Instantània de taules CORE",
+        "description": "Llegeix versions, regles i escenes, i torna a comprovar les versions. Només es conserven recomptes. No es confirma l’execució ni s’interpreten horaris, i no s’escriu ni s’executa cap taula.",
+        "data": {
+          "confirm": "Autoritza aquesta lectura CORE"
+        }
+      },
+      "ecosystem_core_result": {
+        "title": "Taules CORE llegides",
+        "description": "Captura: {captured_at}. Regles: {rules}. Entrades d’escena: {scene_inputs}. Sortides d’escena: {scene_outputs}. Versions coherents. No és una prova d’execució ni del nombre d’escenes actives."
+      },
+      "pro_controls": {
+        "title": "Controls Pro",
+        "description": "Mostra els ajustos compatibles que anuncia el controlador. El compte Nice ha de tenir permisos d'administrador. No modifica cap ajust en activar-se.",
+        "data": {
+          "pro_controls": "Activa els controls Pro"
+        }
+      },
+      "receiver": {
+        "title": "Receptor",
+        "menu_options": {
+          "receiver_status": "Diagnòstic del receptor",
+          "receiver_memory": "Inspecciona posicions de memòria",
+          "receiver_protocols": "Inspeccionar protocols de ràdio integrat"
+        }
+      },
+      "receiver_status": {
+        "title": "Estat del receptor",
+        "description": "Lectura passiva; no modifica cap configuració. Continua per llegir.\n\n{summary}"
+      },
+      "receiver_memory": {
+        "title": "Posicions del receptor",
+        "description": "Lectura limitada. Els codis privats i comptadors de seguretat no es mostren.\n\n{summary}",
+        "data": {
+          "start": "Primera posició",
+          "count": "Nombre de posicions"
+        }
+      },
+      "receiver_protocols": {
+        "title": "Protocols del receptor integrat",
+        "description": "Inspecciona el receptor integrat del controlador, si és compatible. Primer comprova les metadades i després crea un repte temporal. No programa comandaments ni canvia els protocols habilitats. No consulta el receptor OXI extern.\n\n{summary}",
+        "data": {
+          "confirm": "Executa la inspecció autenticada"
+        }
+      }
+    },
+    "error": {
+      "access_inspection_failed": "No s’han pogut verificar el permís actual i la llista d’usuaris. Comprova la connexió i el compte a MyNice.",
+      "invalid_access_target": "Tria un usuari i un permís vàlids.",
+      "access_confirmation_required": "Confirma el canvi de permís.",
+      "access_operation_failed": "No s’ha confirmat el canvi. Inspecciona els usuaris abans de repetir-lo; els canvis incerts no es repeteixen automàticament.",
+      "identify_failed": "No s’ha pogut confirmar la identificació. Comprova la connexió i que la porta estigui aturada.",
+      "installer_binding_unavailable": "Aquest procediment no està disponible perquè falten les dades indicades. No s’ha enviat cap ordre.",
+      "installer_confirmation_required": "Confirma que has revisat els requisits.",
+      "installer_operation_failed": "No s’ha confirmat el procediment. Revisa els diagnòstics i la recuperació abans de repetir-lo. Les escriptures incertes no es repeteixen automàticament.",
+      "installer_recovery_failed": "No s’ha pogut confirmar la recuperació. Comprova el dispositiu i els requisits del model; no es repetirà cap escriptura.",
+      "ecosystem_consent_required": "Confirma la inspecció de només lectura abans de connectar.",
+      "ecosystem_invalid_login": "Introdueix un compte i una contrasenya vàlids.",
+      "ecosystem_inspection_failed": "No s’ha pogut completar la inspecció. Comprova l’accés del compte a aquest accessori. Es conserva la data de qualsevol captura anterior; no es modifica cap recurs ni la connexió de la integració.",
+      "ecosystem_core_failed": "No s’ha pogut capturar una instantània coherent. No s’ha escrit ni executat res.",
+      "pro_controls_unavailable": "No es pot verificar el menú o l’accés d’administrador. Revisa la connexió i torna-ho a provar amb la porta aturada.",
+      "pro_controls_unsupported": "Aquest mòdul Wi-Fi rebutja les sol·licituds de paràmetres del controlador (NHK Code 5, ordre no vàlida), així que no es poden llegir ni canviar els ajustos del controlador a través d’ell. Les ordres i l’estat de la porta no es veuen afectats.",
+      "receiver_inspection_failed": "No s’ha pogut completar la inspecció; revisa la connexió, els permisos i les dades de diagnòstic.",
+      "receiver_inspection_unsupported": "El receptor no admet aquesta consulta. Les funcions existents no han canviat.",
+      "receiver_inspection_interrupted": "La consulta ha cedit el pas a una ordre prioritària. Torna-ho a provar amb la porta aturada.",
+      "receiver_format_unverified": "El receptor ha respost, però el format de les dades encara no està verificat. Consulta els detalls de la incidència als diagnòstics. No s’ha repetit la consulta ni restablert la connexió."
+    },
+    "abort": {
+      "not_loaded": "Carrega la integració abans de gestionar l’accés.",
+      "no_access_targets": "No s’han trobat registres elegibles. S’exclou l’accés actual de Home Assistant.",
+      "network_workflow_unverified": "Els canvis Wi-Fi estan bloquejats fins a verificar l’estat, la identitat i la recuperació. Utilitza l’app del fabricant. No s’ha recollit cap contrasenya de xarxa.",
+      "ownership_workflow_unverified": "La propietat i la compartició al núvol es gestionen a l’app del fabricant. L’eliminació física de registres vinculats del mòdul continua sense una transacció i recuperació verificades. Promoure un altre usuari a administrador és una operació diferent.",
+      "invalid_installer_procedure": "El procediment no és vàlid.",
+      "installer_cancel_unavailable": "El pas actual no admet una cancel·lació segura. No s’ha enviat cap ordre d’avortament.",
+      "ecosystem_core_unverified": "La lectura de taules, versions i execució CORE no té un adaptador verificat. Els registres del núvol poden estar desactualitzats i no demostren execució al dispositiu. No s’ha iniciat cap connexió ni recollit credencials.",
+      "ecosystem_core_requires_core": "Aquest punt configurat no és CORE. La lectura de taules CORE requereix un punt CORE identificat explícitament. Hi ha una eina de lectura independent documentada per a credencials CORE existents; no es consulta aquesta porta."
     }
   }
 }

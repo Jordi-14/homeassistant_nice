@@ -1,32 +1,60 @@
-# Nice
+# Nice for Home Assistant
 
-Local Home Assistant control for compatible Nice gates and garage doors.
+Control compatible Nice gates and garage doors through BiDi-WiFi, IT4WIFI or
+CU_WIFI. Available functions depend on the controller and module firmware.
+
+Use the **cover entity** for everyday opening, stopping and closing. Choose a
+local connection, the Nice relay, or local control with cloud fallback. Existing
+connections keep their selected mode when updating.
+
+## Updating from 0.8.0 to 0.9.0
+
+**[Full upgrade guide and important entity changes](https://github.com/Jordi-14/homeassistant_nice/blob/v0.9.0/docs/release_0_9_0.md)**
+
+Update in HACS, then restart Home Assistant. Keep your existing Nice entry,
+credentials and calibration. You do not need to remove/re-add the integration,
+pair again or run controller learning.
+
+| What you will notice | What it means |
+| --- | --- |
+| Smoother position percentage | On supported gates, the display estimates movement between controller readings and learns opening/closing speed separately. The physical motor speed is unchanged. |
+| More controls and diagnostics | New options depend on what your device can actually report. Many diagnostics start disabled or hidden. Enable the ones you need rather than all of them. |
+| Some settings now unavailable | Settings require verified support and permissions. An old slider being present did not prove its value or write format was correct. |
+| Named choices and values with units | Optional controls show controller-advertised choices, ranges and scales. Existing retained raw controls keep their IDs and raw-value API. |
+| Clearer history and fault information | Live stop reasons, current obstruction and stored diagnostic history are separate observations. Unknown or all-zero history does not prove successful movements. |
+| Quieter diagnostic history | Routine read timestamps and ticking age counters no longer create unnecessary entity updates. Full freshness details remain in downloaded diagnostics. |
+
+**Check existing automations:** the old **Photocell** and **Last stop reason**
+entities are retired. Replace their uses only with a supported, verified reading
+appropriate to your controller. Existing cover and retained entity IDs are
+preserved. See the upgrade guide for event and metadata changes too.
+
+## Advanced controls
+
+The integration's Configure menu adds module-access inspection, optional Pro
+controls, receiver inspection and other device-dependent tools. Controller
+configuration writes require module administrator access and verified controller
+metadata. Enabling Pro controls does not bypass a module's rejection or make an
+unknown per-motor setting writable.
+
+Normal discovery and refreshing read information; they do not automatically
+reprogram the controller. Changing a configuration entity is a real controller
+write. Read the guide before changing advanced settings.
+
+Firmware updates, factory resets, force-map learning and remote enrollment are
+not unlocked by this release. Position animation is an estimate, not a physical
+safety sensor. Keep the manufacturer app or original remote available.
+
+## Support
 
 If Nice is useful to you, you can [support its development on GitHub Sponsors](https://github.com/sponsors/Jordi-14). Thanks for helping keep the project going!
 
-This integration provides a cover entity with open, stop, close, and current
-position, plus helper diagnostic sensors and buttons. It uses compatible local
-NHK/T4 services over TCP 443 and user-supplied credentials extracted from the
-normal MyNice app data.
+## Help and documentation
 
-For the full set of gate actions, use a MyNice account with administrator
-access when obtaining device credentials. Limited accounts may leave actions
-such as Partial Open unavailable even when basic control works.
+[Setup](https://github.com/Jordi-14/homeassistant_nice/blob/v0.9.0/docs/setup.md)
+| [Entity reference](https://github.com/Jordi-14/homeassistant_nice/blob/v0.9.0/entity_reference.md)
+| [Report a problem](https://github.com/Jordi-14/homeassistant_nice/issues)
 
-For normal dashboards, use the cover entity first. Advanced BusT4 diagnostics
-and configuration entities may be hidden or disabled by default: hidden means
-advanced or diagnostic, not unavailable. Writable entities ending in `setting`
-change controller configuration registers, so note original values before
-testing them.
-Do not change raw mode setting entities unless you already know the exact byte
-your controller expects; the integration exposes those bytes but does not decode
-their meaning.
-
-It was originally tested with BiDi-WiFi devices. Some devices reporting
-`interface_product: CU_WIFI` expose enough of the same local NHK/T4 command
-surface for open, stop, and close. Beta builds also include experimental
-CU_WIFI status support from live NHK/T4 events; CU_WIFI position may be coarser
-and less frequent than encoder-derived BiDi-WiFi position.
-
-Known working BiDi-WiFi firmware is `2.6.4`. Updating BiDi-WiFi firmware may
-break the local protocol used by this integration.
+For reports, include the integration version, controller/module firmware and a
+sanitized integration diagnostic download. No deliberate obstruction or force
+adjustment is needed to test an update.

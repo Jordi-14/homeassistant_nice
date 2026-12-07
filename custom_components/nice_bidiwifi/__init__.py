@@ -8,9 +8,11 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_NAME, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import slugify
 
-from .coordinator import NiceBidiDataUpdateCoordinator
+from .coordinator import NiceBidiDataUpdateCoordinator, controller_limits_store
+from .entity import bidi_unique_id
 from .const import (
     CONFIG_ENTRY_VERSION,
     CONF_CONNECTION_MODE,
@@ -20,6 +22,8 @@ from .const import (
 )
 from .models.config import ConnectionMode
 from .models.discovery import normalize_device_id
+from .position import movement_profile_store
+from .pairing_intents import PairingIntents
 from .runtime import NiceRuntimeData, get_coordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -31,6 +35,7 @@ PLATFORMS: list[Platform] = [
     Platform.BUTTON,
     Platform.SWITCH,
     Platform.NUMBER,
+    Platform.SELECT,
     Platform.EVENT,
     Platform.TEXT,
 ]
@@ -111,19 +116,58 @@ def _async_migrate_default_entity_ids(hass: HomeAssistant, entry: ConfigEntry) -
         )
 
 
+
+# Removed in PR #55: their 04/D0 / 04/D1 decoding was wrong.
+RETIRED_ENTITIES = (
+    (Platform.BINARY_SENSOR, "photocell"),
+    (Platform.SENSOR, "last_stop_reason"),
+)
+
+
+def _async_remove_retired_entities(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Remove registry entries of entities this integration no longer creates."""
+    entity_registry = er.async_get(hass)
+    for platform, suffix in RETIRED_ENTITIES:
+        if entity_id := entity_registry.async_get_entity_id(
+            platform, DOMAIN, bidi_unique_id(entry, suffix)
+        ):
+            entity_registry.async_remove(entity_id)
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Nice from a config entry."""
     _async_migrate_default_entity_ids(hass, entry)
+    _async_remove_retired_entities(hass, entry)
 
     coordinator = NiceBidiDataUpdateCoordinator(hass, entry)
-    await coordinator.async_load_calibration()
-    await coordinator.async_config_entry_first_refresh()
-
-    entry.runtime_data = NiceRuntimeData(
-        coordinator=coordinator,
-        config=coordinator.entry_config,
-    )
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.runtime_data = NiceRuntimeData(coordinator=coordinator, config=coordinator.entry_config)
+    try:
+        if hasattr(coordinator, "lifecycle"):
+            await coordinator.lifecycle.async_load()
+        await coordinator.async_load_calibration()
+        await coordinator.async_load_movement_profile()
+        await coordinator.async_load_limits_baseline()
+        # Establish the core connection before optional multi-register scans.
+        coordinator.startup_refresh = True
+        try:
+            await coordinator.async_config_entry_first_refresh()
+        finally:
+            coordinator.startup_refresh = False
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    except BaseException:
+        # Cancellation does not stop an executor thread. Fence queued work and
+        # close its session before a subsequent setup can create another owner.
+        try:
+            await coordinator.async_shutdown()
+        except Exception:
+            _LOGGER.exception("Could not finish Nice setup cleanup")
+        finally:
+            entry.runtime_data = None
+        raise
+    try:
+        await PairingIntents(hass).complete_if_bound(coordinator.entry_config.credentials)
+    except Exception:
+        _LOGGER.warning("Could not finish pairing identity cleanup; saved credentials are retained")
+    coordinator.async_start_background_refresh()
     return True
 
 
@@ -137,3 +181,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await coordinator.async_shutdown()
     entry.runtime_data = None
     return unload_ok
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Drop the controller-limits repair and its stored baseline."""
+    ir.async_delete_issue(hass, DOMAIN, f"controller_limits_changed_{entry.entry_id}")
+    await controller_limits_store(hass, entry.entry_id).async_remove()
+    await movement_profile_store(hass, entry.entry_id).async_remove()

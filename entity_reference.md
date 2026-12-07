@@ -44,6 +44,22 @@ matching entities without `setting` are read-only views of the current
 controller values. Change writable settings only while the gate is visible and
 safe to operate, and write down the original values first.
 
+## Device information
+
+The Home Assistant device page shows the controller identity read from the
+BiDi-WiFi INFO reply:
+
+| Field | Source | Example (ROBUSR10) |
+| --- | --- | --- |
+| Manufacturer | controller manufacturer, `Nice` when missing | `NICE` |
+| Model | controller description; interface product or `BiDi-WiFi` when missing | `NewRobus` |
+| Model ID | controller product code; not shown when missing | `ROBUSR10` |
+| Firmware / hardware | controller firmware and hardware versions | `FG01h` / `604ar00` |
+| Serial number | controller serial number | (unit-specific) |
+
+Use the model ID when you report an issue: it names the exact control unit,
+while the model is a family name.
+
 Quick recommendations:
 
 | Need | Use | Notes |
@@ -52,11 +68,11 @@ Quick recommendations:
 | Separate position display | Gate position | Same displayed percentage as the cover card; real only when `real_position` is available, cached/estimated when marked by the cover attributes. |
 | Remote-control style action | Step-step | Follows the controller's configured step-step cycle. |
 | Alarm open/not closed state | Gate open | Read-only binary sensor; on means the gate is not fully closed. |
-| Pedestrian or partial opening | Partial open 1/2/3 | Partial open 1 is the common action; optional slots 2/3 are available only when their configuration registers are reported. Position follows the same measured-first rules as normal movement. |
+| Pedestrian or partial opening | Partial open 1/2/3 | Each button is available when the controller advertises its corresponding T4 action. A missing position register affects only the reported/configurable target, not whether the action can be sent. Position follows the same measured-first rules as normal movement. |
 | Connection route health | Overall connection state, active route, local/cloud route state, last successful update, reconnect count | Shows which configured routes are reachable and whether LAN or cloud is currently carrying traffic. |
 | Controller tuning | Entities ending in `setting` | Advanced; these write controller registers. |
 | Raw diagnostics | Diagnostics I/O byte and diagnostics parameters | Developer/debug data for comparing controllers. |
-| Radio receiver info | OXI entities | Metadata from the OXI/radio endpoint when it answers locally. |
+| Radio receiver info | OXI entities | Product, versions, receiver type and remote coding of the OXI receiver when it answers locally. |
 | Protocol event automations | Protocol event | Emits normalized state, obstruction, maintenance, diagnostic, BlueBUS, battery, motor-current, and reset event types when reported. |
 | Event delivery health | Event stream state | Shows active delivery, polling fallback, or stopped state. |
 
@@ -152,8 +168,8 @@ current device profile.
 | Switch | Pre-flash setting | `bus_t4_pre_flash` | Writes BusT4 pre-flash on/off to register `04/94`. | Hidden | Enabled | Advanced controller setting. |
 | Switch | Key lock setting | `bus_t4_key_lock` | Writes BusT4 key-lock on/off to register `04/9C`. | Hidden | Enabled | Advanced controller setting; not a daily dashboard control. |
 | Button | Partial open 1 | `partial_open_1` | Sends the controller partial-open 1 action. | Visible | Enabled | Daily-use action when configured on the controller. |
-| Button | Partial open 2 | `partial_open_2` | Sends the controller partial-open 2 action. | Visible | Enabled | Daily-use action when configured on the controller. |
-| Button | Partial open 3 | `partial_open_3` | Sends the controller partial-open 3 action. | Visible | Enabled | Daily-use action when configured on the controller. |
+| Button | Partial open 2 | `partial_open_2` | Sends the controller partial-open 2 action. | Visible | Enabled | Available when advertised by the controller, even if its optional position register is not reported. |
+| Button | Partial open 3 | `partial_open_3` | Sends the controller partial-open 3 action. | Visible | Enabled | Available when advertised by the controller, even if its optional position register is not reported. |
 | Button | Step-step | `step_step` | Sends the controller step-step action. | Visible | Enabled | Common remote-control style action. |
 | Button | Courtesy light | `courtesy_light` | Sends the courtesy-light action. | Hidden | Enabled | Optional wiring/output; useful only on some installations. |
 | Button | Courtesy light timer | `courtesy_light_timer` | Sends the courtesy-light timer action. | Hidden | Enabled | Optional wiring/output; useful only on some installations. |
@@ -163,6 +179,7 @@ current device profile.
 | Button | Reconnect | `reconnect` | Forces the local connection to reconnect. | Hidden | Enabled | Troubleshooting button, not a normal dashboard control. |
 | Button | Calibrate positions | `calibrate_positions` | Runs the position calibration routine for intermediate set-position accuracy or time-based travel measurement. | Hidden | Disabled | Moves the gate repeatedly; users should enable it deliberately. |
 | Button | Refresh interface logs | `refresh_interface_logs` | Retrieves a bounded, allowlisted snapshot of interface and automation events. | Hidden | Disabled | Shared Wi-Fi only. Raw XML, names, locations, IDs, and arbitrary values are never retained. |
+| Button | Refresh controller history | `refresh_controller_history` | Reads one page of the controller's event history (read-only) for diagnostics. | Hidden | Disabled | Shared Wi-Fi only. Read only when the button is pressed. Raw frames and keys are never retained. |
 | Button | Refresh access groups | `refresh_access_groups` | Retrieves a count-only summary of local access groups and rules. | Hidden | Disabled | Shared Wi-Fi only. This is read-only; group and rule mutation is not exposed. |
 | Button | Sync interface time | `sync_interface_time` | Synchronizes UTC time, standard timezone offset, and DST offset with Home Assistant and verifies the INFO round trip. | Hidden | Disabled | Shared Wi-Fi only. Rejected while the gate is moving. |
 | Button | Reboot interface | `reboot_interface` | Sends the shared Wi-Fi interface reboot command once. | Hidden | Disabled | Rejected while the gate is moving. A lost acknowledgement is never retried because the reboot may already have started. |
@@ -183,14 +200,13 @@ current device profile.
 | Button | Release and close | `release_and_close` | Releases a blocked automation and closes it. | Hidden | Disabled | Safety-sensitive action created only when advertised. |
 | Button | Enable BlueBUS inputs | `enable_bluebus_inputs` | Enables the controller's BlueBUS inputs. | Hidden | Disabled | Changes controller input behavior; enable only with the gate visible and the original state known. |
 | Button | Disable BlueBUS inputs | `disable_bluebus_inputs` | Disables the controller's BlueBUS inputs. | Hidden | Disabled | Changes controller input behavior; enable only with the gate visible and the original state known. |
-| Binary sensor | Closed limit switch | `limit_closed` | Experimental decoded closed-limit bit from `04/D1`; not valid on the tested NewRobus `FG01h` data. | Hidden | Disabled | Experimental and known not to work on the tested gate. |
-| Binary sensor | Open limit switch | `limit_open` | Experimental decoded open-limit bit from `04/D1`; not valid on the tested NewRobus `FG01h` data. | Hidden | Disabled | Experimental and known not to work on the tested gate. |
-| Binary sensor | Photocell | `photocell` | Experimental decoded photocell bit from `04/D1`; not valid on the tested NewRobus `FG01h` data. | Hidden | Disabled | Experimental and known not to work on the tested gate. |
-| Binary sensor | Obstacle detected | `obstacle` | Indicates whether the latest stop reason points to an obstacle by encoder or force. | Hidden | Enabled | Potentially useful alert source, but not enough daily signal to show by default. |
-| Binary sensor | Input 1 enabled | `input_1` | BusT4 input 1 configuration flag; this is not confirmed as a live input state. | Hidden | Disabled | Configuration flag, not a live input state. |
-| Binary sensor | Input 2 enabled | `input_2` | BusT4 input 2 configuration flag; this is not confirmed as a live input state. | Hidden | Disabled | Configuration flag, not a live input state. |
-| Binary sensor | Input 3 enabled | `input_3` | BusT4 input 3 configuration flag; this is not confirmed as a live input state. | Hidden | Disabled | Configuration flag, not a live input state. |
-| Binary sensor | Input 4 enabled | `input_4` | BusT4 input 4 configuration flag; this is not confirmed as a live input state. | Hidden | Disabled | Configuration flag, not a live input state. |
+| Binary sensor | Closed limit switch | `limit_closed` | Experimental decoded closed-limit bit (Fcc M1) from `04/D1` byte 2 bit 1; not valid on the tested NewRobus `FG01h` data. | Hidden | Disabled | Experimental and known not to work on the tested gate. |
+| Binary sensor | Open limit switch | `limit_open` | Experimental decoded open-limit bit (Fca M1) from `04/D1` byte 2 bit 0; not valid on the tested NewRobus `FG01h` data. | Hidden | Disabled | Experimental and known not to work on the tested gate. |
+| Binary sensor | Obstacle detected | `obstacle` | Indicates an obstacle, taken from the NHK `Obstruct` status or event value, or from the diagnostics block of a live T4 state-change event (basic codes 3 and 10; advanced codes 12, 13, 17, 18, 23, 24, 32). | Hidden | Enabled | Potentially useful alert source, but not enough daily signal to show by default. |
+| Binary sensor | Input 1 enabled | `input_1` | On when `04/71` holds any function code other than 0 (no command); see `input_1_function`. Not a live input state. | Hidden | Disabled | Configuration flag, not a live input state. |
+| Binary sensor | Input 2 enabled | `input_2` | On when `04/72` holds any function code other than 0 (no command); see `input_2_function`. Not a live input state. | Hidden | Disabled | Configuration flag, not a live input state. |
+| Binary sensor | Input 3 enabled | `input_3` | On when `04/73` holds any function code other than 0 (no command); see `input_3_function`. Not a live input state. | Hidden | Disabled | Configuration flag, not a live input state. |
+| Binary sensor | Input 4 enabled | `input_4` | On when `04/74` holds any function code other than 0 (no command); see `input_4_function`. Not a live input state. | Hidden | Disabled | Configuration flag, not a live input state. |
 | Binary sensor | Auto close | `auto_close` | BusT4 auto-close configuration flag. | Hidden | Enabled | Read-only mirror for an advanced setting. |
 | Binary sensor | Photo close | `photo_close` | BusT4 photo-close configuration flag. | Hidden | Enabled | Read-only mirror for an advanced setting. |
 | Binary sensor | Always close | `always_close` | BusT4 always-close configuration flag. | Hidden | Enabled | Read-only mirror for an advanced setting. |
@@ -244,16 +260,60 @@ current device profile.
 | Sensor | Pause time | `pause_time` | BusT4 configured pause time. | Hidden | Enabled | Read-only mirror for an advanced setting. |
 | Sensor | Maintenance threshold | `maintenance_threshold` | BusT4 configured maintenance threshold counter. | Hidden | Enabled | Read-only mirror for an advanced setting. |
 | Sensor | Maintenance count | `maintenance_count` | BusT4 maintenance counter. | Hidden | Enabled | Useful maintenance diagnostic. |
-| Sensor | Total maneuver count | `total_maneuver_count` | BusT4 maneuver counter discovered during community testing. | Hidden | Enabled | Useful maintenance/statistics diagnostic. |
-| Sensor | Last stop reason | `last_stop_reason` | Decoded BusT4 last stop reason when the register is available. | Hidden | Enabled | Useful after unexpected stops. |
-| Sensor | Motor temperature | `motor_temperature` | Decoded internal motor temperature from `04/D2` byte 15 minus 9. | Hidden | Enabled | Confirmed from issue #15 testing on Road 400 and RB1000; hidden because it is diagnostic. |
-| Sensor | Service voltage | `service_voltage` | Decoded service voltage from `04/D2` byte 9. | Hidden | Disabled | Confirmed from issue #15 testing; disabled by default because it is advanced diagnostic data. |
-| Sensor | Diagnostics I/O byte | `diagnostics_io_byte` | Raw `04/D1` diagnostics byte, displayed as hex for comparison. | Hidden | Disabled | Raw developer/debug data; decoded bits are not valid on the tested gate. |
-| Sensor | Diagnostics parameters | `diagnostics_parameters` | Raw `04/D2` diagnostics parameter bytes for future decoding. | Hidden | Disabled | Raw developer/debug data. |
-| Sensor | OXI product | `oxi_product` | Product string from the OXI/radio endpoint when available locally. | Hidden | Disabled | Optional metadata that is often unavailable. |
-| Sensor | OXI firmware | `oxi_firmware` | Firmware string from the OXI/radio endpoint when available locally. | Hidden | Disabled | Optional metadata that is often unavailable. |
-| Sensor | OXI hardware | `oxi_hardware` | Hardware string from the OXI/radio endpoint when available locally. | Hidden | Disabled | Optional metadata that is often unavailable. |
-| Sensor | OXI description | `oxi_description` | Description string from the OXI/radio endpoint when available locally. | Hidden | Disabled | Optional metadata that is often unavailable. |
+| Sensor | Total maneuver count | `total_maneuver_count` | BusT4 maneuver counter read from register `04/B3`. | Hidden | Enabled | Useful maintenance/statistics diagnostic. |
+| Sensor | Motor temperature | `motor_temperature` | Decoded internal motor temperature from `04/D2`: big-endian 16-bit value at offset 14, minus 9. | Hidden | Enabled | Confirmed from issue #15 testing on Road 400 and RB1000; hidden because it is diagnostic. |
+| Sensor | Interface clock offset | `interface_clock_offset` | Seconds the BiDi-WiFi clock is ahead (+) or behind (−) Home Assistant, from NHK STATUS `Interface/Date`. The module sends local time without a zone, so it is read in the Home Assistant time zone. Attributes: `interface_clock` (raw), `read_at`. Read once at start-up and in every extended scan. | Hidden | Disabled | A wrong module clock gives wrong times in the interface log. |
+| Sensor | Interface event counter | `interface_event_counter` | NHK STATUS `Interface/Events/LastEvent`. | Hidden | Disabled | Raw counter; what increments it is not known yet. |
+| Sensor | Device event counter | `device_event_counter` | NHK STATUS `Device/Events/LastEvent`. | Hidden | Disabled | Raw counter; what increments it is not known yet. |
+| Sensor | Service voltage | `service_voltage` | Decoded service voltage: big-endian 16-bit value at `04/D2` offset 8. | Hidden | Disabled | Confirmed from issue #15 testing; disabled by default because it is advanced diagnostic data. |
+| Sensor | Diagnostics I/O byte | `diagnostics_io_byte` | Raw `04/D1` byte 2, displayed as hex for comparison. Attributes: `04/D1` decoded like MyNice Pro (inputs, buttons, limit switches, outputs such as `motor_m1`/`output_1`/`output_2`, standby, mains frequency, overloads, `direction`, radio/T4 inputs, `alt_input_type`, `force_limiter_state`), only the items that the controller's INFO marks as installed. Read in the extended scan, not live during a move. | Hidden | Disabled | Developer/debug data. |
+| Sensor | BlueBus device faults | `bluebus_devices` | Number of installed BlueBus devices in a fault state (not_working, in_error, sl_overcurrent, sl_anomaly; stand_by is not counted), decoded from `04/D0`; attributes give each installed device's status. PHOTO OPEN / PHOTO OPEN II use the CMD status byte (as in the app). | Hidden | Enabled | Shows BlueBus wiring or device faults; it cannot detect a photocell that still answers on the bus. |
+| Sensor | BlueBus gate state | `bluebus_gate_state` | `04/D0` byte 12 bits 0-3: `closed`, `open`, `closing`, `opening`, `stopped` (between the ends), else `code_<n>`. Attributes: `moving` (byte 0 bit 0 clear), `stand_by` (byte 12 bit 7, as MyNice Pro), `raw`. Read in the extended scan. On a healthy ROBUSR10 it matched `04/01` in every read; a difference points to a controller that reports different states over BusT4 and BlueBus. | Hidden | Disabled | Meaning of bits 0-3 and of `moving` seen on hardware, not in the app code. |
+| Sensor | Controller errors | `controller_errors` | Number of active controller error flags in `04/D1` byte 10 (MyNice Pro "Err positions", "Err BlueBus", "Err Alt", "Err Functions", "Err regulations", "Err Map 1", "Err Map 2"); attributes give each flag. | Hidden | Enabled | Shows errors the controller reports itself, for example a lost position reference. Hidden until the bit map is confirmed on more than one controller model. |
+| Sensor | Opening slowdown position | `opening_slowdown_position` | BusT4 `04/24`, read only; option names follow the MyNice Pro enums, unknown codes show as `code_<n>`. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Closing slowdown position | `closing_slowdown_position` | BusT4 `04/25`, read only; option names follow the MyNice Pro enums, unknown codes show as `code_<n>`. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Opening slowdown speed | `opening_slowdown_speed` | BusT4 `04/45`, read only; option names follow the MyNice Pro enums, unknown codes show as `code_<n>`. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Closing slowdown speed | `closing_slowdown_speed` | BusT4 `04/46`, read only; option names follow the MyNice Pro enums, unknown codes show as `code_<n>`. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Courtesy light time | `courtesy_light_time` | BusT4 `04/5B`, read only; option names follow the MyNice Pro enums, unknown codes show as `code_<n>`. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Standby time | `standby_time` | BusT4 `04/8D`, read only; option names follow the MyNice Pro enums, unknown codes show as `code_<n>`. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Pre-flash time before opening | `pre_flash_open_time` | BusT4 `04/95`, read only; option names follow the MyNice Pro enums, unknown codes show as `code_<n>`. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Pre-flash time before closing | `pre_flash_close_time` | BusT4 `04/99`, read only; option names follow the MyNice Pro enums, unknown codes show as `code_<n>`. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Output 1 function | `output_1_function` | BusT4 `04/51`, read only; option names follow the MyNice Pro enums, unknown codes show as `code_<n>`. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Output 2 function | `output_2_function` | BusT4 `04/52`, read only; option names follow the MyNice Pro enums, unknown codes show as `code_<n>`. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Step-by-step mode | `step_step_mode` | BusT4 `04/61`, read only; option names follow the MyNice Pro enums, unknown codes show as `code_<n>`. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Standby mode | `standby_mode` | BusT4 `04/8E`, read only; option names follow the MyNice Pro enums, unknown codes show as `code_<n>`. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Maintenance management | `maintenance_mode` | BusT4 `04/B0`, read only; option names follow the MyNice Pro enums, unknown codes show as `code_<n>`. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Input 1 function | `input_1_function` | BusT4 `04/71`, read only: the command the input gives (MyNice Pro `ListDeviceCommand`, e.g. `step_by_step`, `open`, `close`, `emergency_stop`); unknown codes show as `code_<n>`. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Input 2 function | `input_2_function` | BusT4 `04/72`, read only: the command the input gives (MyNice Pro `ListDeviceCommand`, e.g. `step_by_step`, `open`, `close`, `emergency_stop`); unknown codes show as `code_<n>`. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Input 3 function | `input_3_function` | BusT4 `04/73`, read only: the command the input gives (MyNice Pro `ListDeviceCommand`, e.g. `step_by_step`, `open`, `close`, `emergency_stop`); unknown codes show as `code_<n>`. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Input 4 function | `input_4_function` | BusT4 `04/74`, read only: the command the input gives (MyNice Pro `ListDeviceCommand`, e.g. `step_by_step`, `open`, `close`, `emergency_stop`); unknown codes show as `code_<n>`. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Partial open command mode | `partial_open_mode` | BusT4 `04/62`, read only; MyNice Pro `ListCommand` names, unknown codes show as `code_<n>`. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Open command mode | `open_mode` | BusT4 `04/63`, read only; MyNice Pro `ListCommand` names, unknown codes show as `code_<n>`. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Close command mode | `close_mode` | BusT4 `04/64`, read only; MyNice Pro `ListCommand` names, unknown codes show as `code_<n>`. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Stop command mode | `stop_mode` | BusT4 `04/65`, read only; MyNice Pro `ListCommand` names, unknown codes show as `code_<n>`. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Photo reaction while closing | `photo_closing_reaction` | BusT4 `04/68`, read only; MyNice Pro `ListCommand` names, unknown codes show as `code_<n>`. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Photo reaction while opening | `photo_opening_reaction` | BusT4 `04/69`, read only; MyNice Pro `ListCommand` names, unknown codes show as `code_<n>`. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Photo 3 reaction | `photo_3_reaction` | BusT4 `04/6A`, read only; MyNice Pro `ListCommand` names, unknown codes show as `code_<n>`. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Alt reaction while opening | `alt_opening_reaction` | BusT4 `04/6B`, read only; MyNice Pro `ListCommand` names, unknown codes show as `code_<n>`. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Alt reaction while closing | `alt_closing_reaction` | BusT4 `04/6C`, read only; MyNice Pro `ListCommand` names, unknown codes show as `code_<n>`. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Obstacle reaction while opening | `obstacle_opening_reaction` | BusT4 `04/78`, read only; MyNice Pro `ListCommand` names, unknown codes show as `code_<n>`. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Obstacle reaction while closing | `obstacle_closing_reaction` | BusT4 `04/79`, read only; MyNice Pro `ListCommand` names, unknown codes show as `code_<n>`. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Electric lock time | `electric_lock_time` | BusT4 `04/5A`, read only, in seconds with the scale from the controller INFO (raw ÷ 10 on a ROBUSR10); unknown without INFO. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Suction cup time | `suction_cup_time` | BusT4 `04/5C`, read only, in seconds with the scale from the controller INFO (raw ÷ 10 on a ROBUSR10); unknown without INFO. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Starting torque time | `starting_torque_time` | BusT4 `04/91`, read only, in seconds with the scale from the controller INFO (raw ÷ 10 on a ROBUSR10); unknown without INFO. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Controller configuration | `controller_configuration` | BusT4 `04/03` elements read once like MyNice Pro (element i at index i + 1, INFO array size − 1 elements) and joined with ", "; e.g. `RBA3R10, RB600` (board, motor) on a ROBUSR10. | Hidden | Disabled | Identifies the controller board and motor. |
+| Sensor | Transformation ratio | `transformation_ratio` | BusT4 `04/10`, read only. | Hidden | Disabled | Read-only controller parameter. |
+| Sensor | Minimum closing encoder position | `min_closing_position` | BusT4 `04/13`, read only. | Hidden | Disabled | Read-only controller parameter. |
+| Binary sensor | Automation blocked | `automation_blocked` | BusT4 `04/9A` (block automatism), read only. | Hidden | Disabled | Shows when the controller is blocked. |
+| Binary sensor | Slowdown enabled | `slowdown` | BusT4 `04/A2` (decelerations), read only. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Binary sensor | Starting torque | `starting_torque` | BusT4 `04/90`, read only. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Binary sensor | Slave mode | `slave_mode` | BusT4 `04/98`, read only. | Hidden | Disabled | Read-only mirror of a controller setting. |
+| Sensor | Last 8 maneuvers | `last_maneuvers` | Number of the last 8 maneuvers that did not end `ok`; unknown slots are not counted, decoded from `04/DA`; attributes list the 8 outcomes (vendor order, newest slot not confirmed) and the obstacle count (codes 3 and 10). | Hidden | Enabled | Replaces the removed stop-reason sensor; the slot order must be checked on hardware. |
+| Sensor | Diagnostics parameters | `diagnostics_parameters` | Raw `04/D2` diagnostics parameter bytes. Attributes: the fields the controller's INFO marks as available (remaining work, pause and courtesy-light time in s, bus current, torque and speed in %, scaled like MyNice Pro; service voltage and motor temperature have their own sensors). Read in the extended scan, so values during a move are rare. `04/D4` (inverter diagnostics) uses the same layout; only the probe script reads it. | Hidden | Disabled | Raw developer/debug data. |
+| Sensor | OXI product | `oxi_product` | Product string of the OXI/radio receiver (`00/09` STD_PRODUCT at address `00.0A`), e.g. `OXIBD group`. Attributes: `receiver_type` from `0A/00` (`oxi`, `oxit`, `ox2`, `ox2t`, `ox4`, `ox4t`, `oxifm`, `oxitfm`; unknown codes as `code_<n>`) and `coding_type` of the remotes from `0A/41` (`flo`, `flor`, `hcs`; missing when the receiver reports none). Each attribute is left out when the receiver does not answer. | Hidden | Disabled | Optional metadata; empty when no OXI is installed. Checked on an OXI with FloR remotes. |
+| Sensor | OXI firmware | `oxi_firmware` | Firmware version of the OXI receiver (`00/0B` at address `00.0A`), e.g. `BK00H`. | Hidden | Disabled | Optional metadata; empty when no OXI is installed. |
+| Sensor | OXI hardware | `oxi_hardware` | Hardware version of the OXI receiver (`00/0A` at address `00.0A`), e.g. `672B`. | Hidden | Disabled | Optional metadata; empty when no OXI is installed. |
+| Sensor | OXI description | `oxi_description` | Description of the OXI receiver (`00/0C` at address `00.0A`), e.g. `Radio`. | Hidden | Disabled | Optional metadata; empty when no OXI is installed. |
 | Sensor | Interface firmware | `interface_firmware` | BiDi-WiFi interface firmware version from INFO metadata. | Hidden | Enabled | Useful for support and compatibility reports. |
 | Sensor | Interface hardware | `interface_hardware` | BiDi-WiFi interface hardware version from INFO metadata. | Hidden | Enabled | Useful for support and compatibility reports. |
 | Sensor | Interface serial | `interface_serial` | BiDi-WiFi interface serial number from INFO metadata. | Hidden | Enabled | Useful for support and compatibility reports. |
@@ -268,6 +328,7 @@ current device profile.
 | Sensor | Protocol event count | `protocol_event_count` | Number of normalized events handled since integration load. | Hidden | Enabled | Event delivery diagnostic. |
 | Sensor | Malformed protocol event count | `malformed_protocol_event_count` | Number of unsolicited frames rejected by the event parser. | Hidden | Disabled | Developer diagnostic; malformed payload contents are not exposed. |
 | Sensor | Last event cause code | `last_event_cause` | Latest raw controller cause code. | Hidden | Disabled | Created only when diagnostic event support is advertised or still unknown. |
+| Sensor | Last state change cause | `last_state_change_cause` | Cause of the latest live T4 state-change event (for example `radio`); attributes give the change state, diagnostics and last command. | Hidden | Enabled | Decoded from live T4 state-change events; replaces the removed stop-reason sensor. Created only when local events are supported. |
 | Sensor | Basic diagnostic code | `basic_diagnostic_code` | Latest basic diagnostic code. | Hidden | Disabled | Raw stable code; no proprietary description is inferred. |
 | Sensor | Advanced diagnostic code | `advanced_diagnostic_code` | Latest advanced diagnostic code. | Hidden | Disabled | Raw stable code; no proprietary description is inferred. |
 | Sensor | BlueBUS error status | `bluebus_error_status` | Latest BlueBUS error status code. | Hidden | Disabled | Raw controller code. |
@@ -276,3 +337,13 @@ current device profile.
 | Sensor | Event battery level code | `event_battery_level` | Latest accessory battery code. | Hidden | Disabled | Includes accessory type but never its MAC address. |
 | Binary sensor | Maintenance due | `maintenance_due` | On when the event-updated manoeuvre count reaches the maintenance threshold. | Hidden | Enabled | Uses the same existing maintenance values shown by the count and threshold sensors. |
 | Binary sensor | BlueBUS fault | `bluebus_fault` | On when the latest BlueBUS status is not a known no-fault value. | Hidden | Disabled | Conservative raw-code interpretation for diagnostics. |
+
+## Optional controller configuration entities
+
+Phase 3 adds disabled-by-default parameter sensors, named select aliases for photo-close/always-close modes, and engineering-unit number aliases. Existing `bus_t4_*` numbers and switches retain their unique IDs and raw integer API. New entity suffixes use `parameter_GG_PP`, with `_element_N` for separate indexed observations. New suggested entity IDs include the register to avoid claiming an existing entity's name.
+
+See [controller configuration](docs/controller_configuration.md) for the complete definition ledger, selective read behavior, scaling, unavailable reasons, menu-permission gaps and indexed-value restrictions. Additional model-specific writes remain blocked until their permissions and layouts are verified.
+
+## Diagnostic evidence cards and timeline
+
+Phase 4 adds disabled-by-default diagnostic screen sensors for counters, BlueBus, I/O, hardware, inverter, maneuver history and INFO-driven advanced history. Their IDs use `diagnostic_screen_<key>` and their attributes carry decoded fields, source, age and uncertainty. Unsupported or missing formats remain explicit. The existing last-maneuvers sensor now reports unknown for ambiguous all-zero history. Standard integration diagnostics include the bounded incident timeline and source-aware controller history; see [diagnostic parity](docs/diagnostic_parity.md).

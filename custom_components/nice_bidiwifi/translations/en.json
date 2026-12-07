@@ -10,7 +10,7 @@
         },
         "data_description": {
           "connection_mode": "How Home Assistant should reach this Nice device. Only modes supported by this version are shown.",
-          "credential_source": "Enter NHK credentials manually or import them during a one-time MyNice session."
+          "credential_source": "Enter existing NHK credentials, import from MyNice, pair directly or inspect a provisioning interface."
         }
       },
       "cloud_auth": {
@@ -47,7 +47,8 @@
           "relay_host": "Nice relay hostname",
           "relay_port": "Nice relay port",
           "device_id": "Device ID",
-          "t4_timeout_ms": "T4 timeout in milliseconds"
+          "t4_timeout_ms": "T4 timeout in milliseconds",
+          "legacy_local_tls": "Legacy local TLS compatibility"
         },
         "data_description": {
           "name": "Display name for this gate in Home Assistant.",
@@ -56,7 +57,8 @@
           "relay_host": "Internet relay hostname. TLS encrypts relay traffic, but certificate and hostname verification are disabled because the Nice relay uses a self-signed certificate.",
           "relay_port": "Internet relay TLS port. The default is 7890.",
           "device_id": "NHK device ID to control. Leave at 1 unless troubleshooting a different device.",
-          "t4_timeout_ms": "Timeout sent inside local T4 requests, in milliseconds."
+          "t4_timeout_ms": "Timeout sent inside local T4 requests, in milliseconds.",
+          "legacy_local_tls": "Enable only for an older local interface that cannot complete the normal TLS handshake. This does not affect cloud connections."
         }
       },
       "local": {
@@ -80,7 +82,7 @@
           "target_mac": "Interface MAC address from the extracted MyNice credentials.",
           "username": "NHK username from the extracted MyNice credentials.",
           "password": "64-character hexadecimal NHK password from the extracted MyNice credentials.",
-          "advanced": "Configure the source/controller ID, port, device ID, or T4 timeout."
+          "advanced": "Configure the source/controller ID, port, device ID, T4 timeout, or legacy local TLS compatibility."
         }
       },
       "local_advanced": {
@@ -90,13 +92,15 @@
           "source_id": "Source/controller ID",
           "port": "Port",
           "device_id": "Device ID",
-          "t4_timeout_ms": "T4 timeout in milliseconds"
+          "t4_timeout_ms": "T4 timeout in milliseconds",
+          "legacy_local_tls": "Legacy local TLS compatibility"
         },
         "data_description": {
           "source_id": "Source/controller ID from the extracted MyNice credentials. Leave empty to use the username.",
           "port": "Local Nice interface TLS port. The default is 443.",
           "device_id": "NHK device ID to control. Leave at 1 unless troubleshooting a different device.",
-          "t4_timeout_ms": "Timeout sent inside local T4 requests, in milliseconds."
+          "t4_timeout_ms": "Timeout sent inside local T4 requests, in milliseconds.",
+          "legacy_local_tls": "Enable only for an older local interface that cannot complete the normal TLS handshake. The normal TLS settings remain the default."
         }
       },
       "zeroconf_confirm": {
@@ -112,7 +116,7 @@
           "name": "Display name for this gate in Home Assistant.",
           "username": "NHK username from the extracted MyNice credentials.",
           "password": "64-character hexadecimal NHK password from the extracted MyNice credentials.",
-          "advanced": "Configure the source/controller ID, port, device ID, or T4 timeout."
+          "advanced": "Configure the source/controller ID, port, device ID, T4 timeout, or legacy local TLS compatibility."
         }
       },
       "reauth_confirm": {
@@ -130,7 +134,8 @@
           "password": "NHK password hex",
           "source_id": "Source/controller ID",
           "device_id": "Device ID",
-          "t4_timeout_ms": "T4 timeout in milliseconds"
+          "t4_timeout_ms": "T4 timeout in milliseconds",
+          "legacy_local_tls": "Legacy local TLS compatibility"
         },
         "data_description": {
           "name": "Display name for this gate in Home Assistant.",
@@ -143,7 +148,8 @@
           "password": "64-character hexadecimal NHK password from the extracted MyNice credentials.",
           "source_id": "Source/controller ID from the extracted MyNice credentials. Leave empty to use the username.",
           "device_id": "NHK device ID to control. Leave at 1 unless troubleshooting a different device.",
-          "t4_timeout_ms": "Timeout sent inside local T4 requests, in milliseconds."
+          "t4_timeout_ms": "Timeout sent inside local T4 requests, in milliseconds.",
+          "legacy_local_tls": "Enable only for an older local interface that cannot complete the normal TLS handshake. This does not affect cloud connections."
         }
       },
       "reconfigure": {
@@ -161,7 +167,8 @@
           "password": "NHK password hex",
           "source_id": "Source/controller ID",
           "device_id": "Device ID",
-          "t4_timeout_ms": "T4 timeout in milliseconds"
+          "t4_timeout_ms": "T4 timeout in milliseconds",
+          "legacy_local_tls": "Legacy local TLS compatibility"
         },
         "data_description": {
           "name": "Display name for this gate in Home Assistant.",
@@ -174,8 +181,46 @@
           "password": "64-character hexadecimal NHK password from the extracted MyNice credentials.",
           "source_id": "Source/controller ID from the extracted MyNice credentials. Leave empty to use the username.",
           "device_id": "NHK device ID to control. Leave at 1 unless troubleshooting a different device.",
-          "t4_timeout_ms": "Timeout sent inside local T4 requests, in milliseconds."
+          "t4_timeout_ms": "Timeout sent inside local T4 requests, in milliseconds.",
+          "legacy_local_tls": "Enable only for an older local interface that cannot complete the normal TLS handshake. This does not affect cloud connections."
         }
+      },
+      "pairing": {
+        "title": "Pair directly with the module",
+        "description": "Choose first user only for an unpaired module and enter its printed setup code. For an existing installation, request access and ask its administrator to approve it in MyNice. This explicitly creates a module user; it never resets the device. Direct pairing needs a reachable local TLS address. Administrator access is required for configuration; ordinary users can operate the gate.",
+        "data": {
+          "name": "Name",
+          "host": "Module IP address or hostname",
+          "port": "TLS port",
+          "target_mac": "Module MAC address",
+          "enrollment_kind": "Installation state",
+          "setup_code": "Printed setup code (first user only)",
+          "legacy_local_tls": "Legacy local TLS compatibility",
+          "confirm_enrollment": "Create or resume this Home Assistant access request"
+        }
+      },
+      "pairing_wait": {
+        "title": "Check module approval",
+        "description": "The same access identity has been saved. Approve this Home Assistant request in MyNice using an existing administrator account, then select Submit to check with VERIFY. This does not resend PAIR. If delivery was interrupted, keep this identity and check before trying another enrollment method. A returned device password and an active role are required to finish."
+      },
+      "pairing_finish": {
+        "title": "Validate approved access",
+        "description": "The module returned an active role and a device password. Select Submit to retry the connection test. The pairing request will not be sent again."
+      },
+      "network_probe": {
+        "title": "Inspect a provisioning interface",
+        "description": "Read-only WNC INFO and SCAN on a module access point reachable from Home Assistant. Enter its TLS port from the module documentation or discovery. This does not join a Wi-Fi network or save passwords. Wi-Fi configuration is unavailable until AP state, identity and recovery are verified. Existing configured modules are excluded.",
+        "data": {
+          "host": "Access-point IP address or hostname",
+          "port": "Access-point TLS port",
+          "target_mac": "Module MAC address",
+          "legacy_local_tls": "Legacy local TLS compatibility",
+          "confirm_probe": "Read provisioning information and scan available networks"
+        }
+      },
+      "network_results": {
+        "title": "Provisioning inspection",
+        "description": "Reported model: {model}. Networks found: {networks}. No network credentials were collected or configuration changed. Wi-Fi setup is blocked pending verified AP-state and recovery bindings. Continue to choose another setup method."
       }
     },
     "error": {
@@ -195,7 +240,20 @@
       "invalid_protocol": "The device returned a malformed or unsupported local protocol response.",
       "unsupported_device": "The device authenticated but does not expose a compatible local control protocol.",
       "unknown": "Unexpected error",
-      "wrong_device": "The MAC address does not match this configured Nice interface."
+      "wrong_device": "The MAC address does not match this configured Nice interface.",
+      "enrollment_confirmation_required": "Confirm the access request before sending it.",
+      "invalid_enrollment_kind": "Choose first-user pairing or an access request.",
+      "setup_code_required": "Enter the printed setup code for first-user pairing.",
+      "enrollment_rejected": "The module rejected this enrollment. Check its installation state and approval requirements.",
+      "pairing_not_approved": "The module has not returned an active approved role and a complete device password.",
+      "pairing_verification_failed": "Approval could not be verified. Keep the saved identity and try checking again.",
+      "first_user_admin_not_confirmed": "First-user pairing did not confirm administrator access. Check the module installation state.",
+      "pairing_connection_not_ready": "The returned credentials could not yet establish a connection. Check the address and app sessions, then retry validation.",
+      "pairing_identity_rejected": "The module rejected this pairing identity (Code 1). Credentials, approval or firmware/session behavior may be involved; the exact cause is unresolved. No automatic pairing or reset is attempted.",
+      "network_probe_confirmation_required": "Confirm the read-only provisioning inspection.",
+      "network_probe_failed": "The provisioning interface could not be inspected. Check its address, TLS port and reachability.",
+      "enrollment_storage_unavailable": "The enrollment identity could not be safely stored. Check Home Assistant storage before retrying.",
+      "invalid_setup_code": "The printed setup code has an invalid format."
     },
     "abort": {
       "all_accessories_configured": "Every Nice interface returned by this account is already configured",
@@ -207,14 +265,18 @@
       "reauth_successful": "Reauthentication successful",
       "reconfigure_successful": "Reconfiguration successful",
       "unsupported_device": "This Nice product family does not yet have a compatible transport",
-      "unsupported_service": "This Nice network service is not supported"
+      "unsupported_service": "This Nice network service is not supported",
+      "pairing_requires_local": "Direct pairing needs a local connection. Cloud-only entries can use manual credentials or MyNice import.",
+      "pairing_identity_unavailable": "No saved enrollment identity is available. Start the setup flow again to recover the same identity."
     }
   },
   "selector": {
     "credential_source": {
       "options": {
         "manual": "Enter NHK credentials manually",
-        "mynice": "One-time MyNice import"
+        "mynice": "One-time MyNice import",
+        "direct_pair": "Direct module pairing",
+        "network_setup": "Read-only Wi-Fi provisioning inspection"
       }
     },
     "connection_mode": {
@@ -223,6 +285,411 @@
         "local_only": "Fully local",
         "cloud_only": "Fully cloud"
       }
+    },
+    "enrollment_kind": {
+      "options": {
+        "first_user": "First user on an unpaired module",
+        "request_access": "Request access from an existing administrator"
+      }
+    },
+    "module_role": {
+      "options": {
+        "admin": "Administrator",
+        "user": "Ordinary user",
+        "disable": "Disabled",
+        "wait": "Waiting for approval"
+      }
+    }
+  },
+  "issues": {
+    "controller_limits_changed": {
+      "title": "Gate controller changed its travel limits",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Accept the new travel limits",
+            "description": "The controller open position dropped from {previous} to {current}. This can happen after an abnormal stop. The position shown in Home Assistant follows the controller. Check the gate with the original app. If the travel is wrong, ask the installer to check the controller positions and do not submit this form. Submit only if the installer changed the travel on purpose. The current open position becomes the new reference."
+          }
+        },
+        "abort": {
+          "not_loaded": "The Nice entry is not loaded or has no open position yet. Try again later."
+        }
+      }
+    }
+  },
+  "entity": {
+    "select": {
+      "photo_close_mode": {
+        "name": "Photo close mode",
+        "state": {
+          "code_16": "Open fully",
+          "code_17": "Open until disengagement",
+          "code_18": "Stop",
+          "code_19": "Open fully 2"
+        }
+      },
+      "always_close_mode": {
+        "name": "Always close mode",
+        "state": {
+          "code_32": "Always close",
+          "code_33": "Save closing"
+        }
+      }
+    },
+    "number": {
+      "controller_parameter_value": {
+        "name": "{parameter} (engineering units)"
+      }
+    },
+    "sensor": {
+      "diagnostic_counters": {
+        "name": "Controller counters and maintenance",
+        "state": {
+          "available": "Available",
+          "not_read": "Not read or no value",
+          "unsupported": "Unsupported operation",
+          "blocked": "Unverified format",
+          "stale": "Stale history",
+          "all_zero_unverified": "All-zero history, validity unknown",
+          "reported_slots": "Reported history slots"
+        }
+      },
+      "diagnostic_bluebus": {
+        "name": "BlueBus diagnostics",
+        "state": {
+          "available": "Available",
+          "not_read": "Not read or no value",
+          "unsupported": "Unsupported operation",
+          "blocked": "Unverified format",
+          "stale": "Stale history",
+          "all_zero_unverified": "All-zero history, validity unknown",
+          "reported_slots": "Reported history slots"
+        }
+      },
+      "diagnostic_io": {
+        "name": "Controller inputs and outputs",
+        "state": {
+          "available": "Available",
+          "not_read": "Not read or no value",
+          "unsupported": "Unsupported operation",
+          "blocked": "Unverified format",
+          "stale": "Stale history",
+          "all_zero_unverified": "All-zero history, validity unknown",
+          "reported_slots": "Reported history slots"
+        }
+      },
+      "diagnostic_hardware": {
+        "name": "Motor and power diagnostics",
+        "state": {
+          "available": "Available",
+          "not_read": "Not read or no value",
+          "unsupported": "Unsupported operation",
+          "blocked": "Unverified format",
+          "stale": "Stale history",
+          "all_zero_unverified": "All-zero history, validity unknown",
+          "reported_slots": "Reported history slots"
+        }
+      },
+      "diagnostic_maneuvers": {
+        "name": "Maneuver history evidence",
+        "state": {
+          "available": "Available",
+          "not_read": "Not read or no value",
+          "unsupported": "Unsupported operation",
+          "blocked": "Unverified format",
+          "stale": "Stale history",
+          "all_zero_unverified": "All-zero history, validity unknown",
+          "reported_slots": "Reported history slots"
+        }
+      },
+      "diagnostic_inverter": {
+        "name": "Inverter diagnostics",
+        "state": {
+          "available": "Available",
+          "not_read": "Not read or no value",
+          "unsupported": "Unsupported operation",
+          "blocked": "Unverified format",
+          "stale": "Stale history",
+          "all_zero_unverified": "All-zero history, validity unknown",
+          "reported_slots": "Reported history slots"
+        }
+      },
+      "diagnostic_advanced_history": {
+        "name": "Advanced history",
+        "state": {
+          "available": "Available",
+          "not_read": "Not read or no value",
+          "unsupported": "Unsupported operation",
+          "blocked": "Unverified format",
+          "stale": "Stale history",
+          "all_zero_unverified": "All-zero history, validity unknown",
+          "reported_slots": "Reported history slots"
+        }
+      },
+      "module_access_role": {
+        "name": "Module permission",
+        "state": {
+          "admin": "Administrator",
+          "user": "Ordinary user",
+          "disable": "Disabled",
+          "wait": "Waiting for approval",
+          "unverified": "Unverified"
+        }
+      },
+      "installer_procedure_state": {
+        "name": "Installer procedure",
+        "state": {
+          "idle": "Idle",
+          "preparing": "Preparing",
+          "running": "Running",
+          "completed": "Completed",
+          "acknowledged": "Acknowledged",
+          "cancelled": "Cancelled",
+          "failed": "Failed",
+          "interrupted": "Interrupted",
+          "needs_recovery": "Recovery required",
+          "recovery_acknowledged": "Recovery acknowledged"
+        }
+      },
+      "advertised_devices": {
+        "name": "Advertised devices"
+      },
+      "nice_automation_inspection": {
+        "name": "Nice automation inspection",
+        "state": {
+          "not_inspected": "Not inspected",
+          "records_found": "Records found",
+          "no_records_reported": "No records reported",
+          "partial": "Partial",
+          "failed": "Inspection failed"
+        }
+      },
+      "diagnostic_automation_state": {
+        "name": "Controller automation state",
+        "state": {
+          "available": "Available",
+          "not_read": "Not read or no value",
+          "unsupported": "Unsupported operation",
+          "blocked": "Unverified format",
+          "stale": "Older or conflicting snapshot",
+          "all_zero_unverified": "All-zero history, validity unknown",
+          "reported_slots": "Reported history slots"
+        }
+      },
+      "diagnostic_controller_menu": {
+        "name": "Controller menu permissions",
+        "state": {
+          "available": "Available",
+          "not_read": "Not read or no value",
+          "unsupported": "Unsupported operation",
+          "blocked": "Unverified format",
+          "stale": "Older menu snapshot",
+          "all_zero_unverified": "All-zero history, validity unknown",
+          "reported_slots": "Reported history slots",
+          "controls_disabled": "Pro controls disabled",
+          "admin_required": "Verified administrator access required"
+        }
+      },
+      "diagnostic_receiver": {
+        "name": "Receiver diagnostics",
+        "state": {
+          "available": "Available",
+          "not_read": "Not read or no value",
+          "unsupported": "Unsupported operation",
+          "blocked": "Unverified format",
+          "stale": "Stale history",
+          "all_zero_unverified": "All-zero history, validity unknown",
+          "reported_slots": "Reported history slots",
+          "partial": "Some fields unavailable"
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Nice module access",
+        "menu_options": {
+          "inspect_users": "Inspect users and permissions",
+          "approve_user": "Approve a pending user",
+          "edit_user": "Change another user permission",
+          "identify": "Identify the interface",
+          "network_setup": "Wi-Fi setup availability",
+          "ownership": "Ownership and removal availability",
+          "installer": "Installer procedures and device lifecycle",
+          "installer_recovery": "Review interrupted procedure",
+          "installer_cancel": "Request procedure cancellation",
+          "ecosystem": "HA and existing Nice automations",
+          "pro_controls": "Pro controls",
+          "receiver": "Receiver and remotes"
+        }
+      },
+      "inspect_users": {
+        "title": "Module access",
+        "description": "This integration role: {role}. Approved records: {users}. Pending requests: {pending}. Administrators: {admins}. Roles refer to the module, not cloud ownership. User identifiers are kept out of diagnostics. Continue to return to the menu.\n\n{records}"
+      },
+      "approve_user": {
+        "title": "Approve a pending request",
+        "description": "Choose an existing pending module request to approve as an ordinary user. Review the person and device before continuing.",
+        "data": {
+          "target": "Pending request"
+        }
+      },
+      "edit_user": {
+        "title": "Change module permission",
+        "description": "Choose another approved record. Disabled users remain paired; this does not delete a record or transfer cloud ownership. Current Home Assistant access cannot be changed here.",
+        "data": {
+          "target": "Module user",
+          "role": "New permission"
+        }
+      },
+      "confirm_access": {
+        "title": "Confirm permission change",
+        "description": "Change {target} to module permission {role}? The complete list and your administrator role will be checked again immediately before sending. The integration will read back the result and will not replay an uncertain write.",
+        "data": {
+          "confirm": "Apply this permission change"
+        }
+      },
+      "identify": {
+        "title": "Identify the module",
+        "description": "Submit sends one IDENTIFY request while the gate is confirmed stationary. Its visible effect depends on the module. This does not command gate movement."
+      },
+      "installer": {
+        "title": "Installer and lifecycle procedures",
+        "description": "Choose an inspection or procedure. Workflows without verified transactions and recovery show the missing evidence before any device access. Controller position learning is separate from HA animation calibration.",
+        "data": {
+          "procedure": "Procedure"
+        }
+      },
+      "installer_action": {
+        "title": "{operation}",
+        "description": "{details}",
+        "data": {
+          "confirm": "I reviewed the prerequisites and want to run this operation"
+        }
+      },
+      "installer_result": {
+        "title": "{operation}",
+        "description": "{summary}"
+      },
+      "installer_recovery": {
+        "title": "Review interrupted procedure",
+        "description": "First check the module in the manufacturer app. This acknowledgement can only clear an interface-restart hold after fresh inspection and administrator verification. It does not resend the command or claim the earlier physical restart succeeded. Other procedures need their model-specific recovery adapter.",
+        "data": {
+          "confirm": "I checked the module and acknowledge the unresolved outcome"
+        }
+      },
+      "installer_cancel": {
+        "title": "Request cancellation",
+        "description": "Stops at a verified boundary between steps only. No guessed abort command is sent. An irreversible submitted request cannot be undone by cancelling HA."
+      },
+      "ecosystem": {
+        "title": "HA and Nice",
+        "menu_options": {
+          "ecosystem_cloud": "Inspect Nice cloud automation records",
+          "ecosystem_report": "View the last inspection",
+          "ecosystem_ha": "What HA and the manufacturer app manage",
+          "ecosystem_controller": "Review controller automatic closing",
+          "ecosystem_core": "Actual CORE readback availability"
+        }
+      },
+      "ecosystem_cloud": {
+        "title": "Read-only Nice cloud inspection",
+        "description": "Optional: use a temporary MyNice login to read scene, rule and timer records for this configured accessory. Nothing is imported, modified or executed. Account credentials, tokens and cookies are discarded. Names and exact schedules appear only in this local screen; diagnostics export counts. This inspection is independent of local/cloud fallback policy.",
+        "data": {
+          "account": "MyNice account",
+          "account_password": "MyNice password",
+          "confirm": "Allow this temporary read-only inspection through Nice’s private cloud service"
+        }
+      },
+      "ecosystem_report": {
+        "title": "Last Nice inspection",
+        "description": "Captured: {captured_at}. State: {state}. Last attempt error: {last_error}.\n\nThese are cloud records, not proof of current CORE execution. Status codes, times and repeats are shown as Nice reports them; timezone has not been verified and HA automations have not been compared. Review possible overlap in the manufacturer app before building an HA equivalent. No record is changed or executed.\n\n{records}\n\nThe scope is the configured accessory/gateway; records may refer to other connected devices. Mapping to this specific gate has not been verified."
+      },
+      "ecosystem_ha": {
+        "title": "HA remains in charge",
+        "description": "Use native HA areas, floors, dashboards, groups, scenes/scripts, schedules, automations, notifications and users. Nice exposes verified device controls, measurements and events. It does not import or synchronize MyNice resources or create a second scheduler. Manage vendor ownership, invitations, existing Nice resources and vendor service linking in the manufacturer app. Module access, Nice account permissions and HA users are separate."
+      },
+      "ecosystem_controller": {
+        "title": "Controller-owned behavior",
+        "description": "Values HA has already read from the controller. No new read or setting change is performed. Unknown does not mean disabled. These functions can operate without HA; review any equivalent HA automation before changing anything. No conflict has been established.\n\n{records}"
+      },
+      "ecosystem_core": {
+        "title": "CORE table snapshot",
+        "description": "Reads versions, rules and scene tables, then checks versions again. Only counts are retained. This does not prove execution or interpret schedules, and no table is written or executed.",
+        "data": {
+          "confirm": "Allow this read-only CORE snapshot"
+        }
+      },
+      "ecosystem_core_result": {
+        "title": "CORE tables read",
+        "description": "Captured: {captured_at}. Rules: {rules}. Scene inputs: {scene_inputs}. Scene outputs: {scene_outputs}. Table versions were consistent. These counts do not prove execution or the number of active scenes."
+      },
+      "pro_controls": {
+        "title": "Pro controls",
+        "description": "Show supported settings advertised by your controller. Your Nice account needs administrator access. Enabling this mode does not change any gate setting.",
+        "data": {
+          "pro_controls": "Enable Pro controls"
+        }
+      },
+      "receiver": {
+        "title": "Receiver",
+        "menu_options": {
+          "receiver_status": "Inspect receiver status",
+          "receiver_memory": "Inspect stored slots",
+          "receiver_protocols": "Inspect built-in radio protocols"
+        }
+      },
+      "receiver_status": {
+        "title": "Receiver status",
+        "description": "Passive inspection; no configuration is changed. Submit to read.\n\n{summary}"
+      },
+      "receiver_memory": {
+        "title": "Receiver slots",
+        "description": "Bounded read-only inspection. Private remote codes and security counters are not displayed.\n\n{summary}",
+        "data": {
+          "start": "First slot",
+          "count": "Number of slots"
+        }
+      },
+      "receiver_protocols": {
+        "title": "Built-in receiver protocols",
+        "description": "Inspects the controller built-in radio when supported. Checks metadata first, then establishes a temporary session challenge. It does not program remotes or change enabled protocols. The external OXI receiver is a separate device.\n\n{summary}",
+        "data": {
+          "confirm": "Run authenticated inspection"
+        }
+      }
+    },
+    "error": {
+      "access_inspection_failed": "Could not verify current administrator access and the user list. Check connectivity and the account role in MyNice.",
+      "invalid_access_target": "Select a valid user and permission.",
+      "access_confirmation_required": "Confirm this permission change.",
+      "access_operation_failed": "The permission change was not confirmed. Inspect the current users before retrying; an uncertain change is never replayed automatically.",
+      "identify_failed": "The identify request could not be confirmed. Check connectivity and that the gate is stationary.",
+      "installer_binding_unavailable": "This procedure is unavailable because the listed evidence is missing. No request was sent.",
+      "installer_confirmation_required": "Confirm that you reviewed the prerequisites.",
+      "installer_operation_failed": "The procedure was not confirmed. Check diagnostics and recovery before trying again. Uncertain writes are never replayed automatically.",
+      "installer_recovery_failed": "Recovery could not be acknowledged. Check device health and the model-specific requirements; no write will be replayed.",
+      "ecosystem_consent_required": "Confirm the read-only inspection before connecting.",
+      "ecosystem_invalid_login": "Enter a valid account and password.",
+      "ecosystem_inspection_failed": "The inspection could not complete. Check the account’s access to this accessory. Any previous capture keeps its original timestamp; no resource or integration connection policy was changed.",
+      "ecosystem_core_failed": "A coherent CORE table snapshot could not be captured. Nothing was written or executed.",
+      "pro_controls_unavailable": "Could not verify the controller menu or administrator access. Check the connection and try again while the gate is stationary.",
+      "pro_controls_unsupported": "This Wi-Fi module rejects controller parameter requests (NHK Code 5, invalid command), so controller settings cannot be read or changed through it. Gate commands and status are not affected.",
+      "receiver_inspection_failed": "Inspection could not complete. Check connectivity, permissions and integration diagnostics.",
+      "receiver_inspection_unsupported": "This receiver does not support this query. Its existing functions are unchanged.",
+      "receiver_inspection_interrupted": "Inspection yielded to a higher-priority command. Try again while the gate is stationary.",
+      "receiver_format_unverified": "The receiver replied, but its data format is not verified yet. The failure details are in integration diagnostics. The query was not replayed and the connection was kept."
+    },
+    "abort": {
+      "not_loaded": "Load the integration before managing module access.",
+      "no_access_targets": "No eligible records were found. Current Home Assistant access is excluded.",
+      "network_workflow_unverified": "Wi-Fi changes are unavailable: AP-state, identity and operational rediscovery/recovery are not verified. Use the manufacturer app. No network password has been collected.",
+      "ownership_workflow_unverified": "Manage cloud ownership and sharing in the manufacturer app. Physical deletion of module pairing records still lacks a verified transaction and recovery path. Promoting another module user to administrator is a separate operation.",
+      "invalid_installer_procedure": "Invalid installer procedure.",
+      "installer_cancel_unavailable": "The current step cannot be safely cancelled. No abort request was sent.",
+      "ecosystem_core_unverified": "CORE table/version/runtime inspection has no verified adapter. Cloud copies can be stale and do not prove device execution. No transport was started and no credentials were collected.",
+      "ecosystem_core_requires_core": "This configured endpoint is not CORE. Table inspection requires an explicitly identified CORE endpoint. A documented standalone reader supports existing CORE credentials; this gate is not probed."
     }
   }
 }

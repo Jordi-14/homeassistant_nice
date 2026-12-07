@@ -1,0 +1,113 @@
+{
+  "schema": 1,
+  "artifact": {
+    "sha256": "874d0e1d0ff486a1297b465568f49d73bf55ec411e50589e4ccecec1536a88e0",
+    "bytes": 170472,
+    "architecture": "aarch64",
+    "build_id": "769d74ad8578a129c0450b6b754db9d4a107920c",
+    "exact_app_version_verified": true,
+    "app_version": "v2.18 r188 - de23d200f-release",
+    "app_version_code": 20261008,
+    "apk_signer_sha256": "4d3ee4c411e18c709d66b456ddabd685bd0a847485d748f61d04c7571f1ad753",
+    "base_apk_sha256": "665e97f261db3904a990c5d22397d8fb99a73ca520234dd3b8df9daa14d5ebec"
+  },
+  "evidence_level": "static_native_and_Java_consumers_with_synthetic_regressions",
+  "universal_hardware_validation": false,
+  "contracts": [
+    {
+      "key": "automation_status",
+      "symbol": "Java_it_buildingapp_appoview_libraryt4_msg_info_Value_T4AutomationState_init",
+      "address": "0x141a8",
+      "symbol_bytes": 1492,
+      "binding": "04/01",
+      "decoder": "protocol/t4/automation.py",
+      "tests": "tests/test_native_decoders.py",
+      "runtime_access": "read_only_optional_diagnostic"
+    },
+    {
+      "key": "menu_records",
+      "symbol": "_Z13decompileMenuPhRih",
+      "address": "0x226a4",
+      "symbol_bytes": 928,
+      "decoder": "protocol/t4/menu.py",
+      "tests": "tests/test_native_decoders.py",
+      "runtime_access": "bounded_read_only_menu_no_implicit_role_grant"
+    },
+    {
+      "key": "maneuver_slots",
+      "symbol": "Java_it_buildingapp_appoview_libraryt4_msg_info_Value_T4AutomationLast8ManeuversStatus_init",
+      "address": "0x1609c",
+      "symbol_bytes": 1180,
+      "binding": "04/DA",
+      "decoder": "protocol/t4/maneuvers.py",
+      "tests": "tests/test_native_decoders.py",
+      "runtime_access": "existing_read_only_history_validity_unknown"
+    },
+    {
+      "key": "dmp_sequence",
+      "symbol": "_Z6DMPGetPhRiRhS1_S1_S1_S1_",
+      "address": "0x23694",
+      "symbol_bytes": 128,
+      "decoder": "protocol/t4/replies.py",
+      "tests": "tests/test_controller_menu.py",
+      "runtime_access": "addressed_reply_validation"
+    },
+    {
+      "key": "menu_finish",
+      "symbol": "Java_it_buildingapp_appoview_libraryt4_msg_T4Reply_getFinishFlag",
+      "address": "0xcefc",
+      "symbol_bytes": 376,
+      "decoder": "protocol/t4/menu.py",
+      "tests": "tests/test_controller_menu.py",
+      "runtime_access": "read_only_menu_continuation"
+    },
+    {
+      "key": "menu_request_framing",
+      "symbol": "_Z9T4RequestPhRihhhhhhhhhP5FlagshiS_i",
+      "address": "0x238b8",
+      "symbol_bytes": 1780,
+      "decoder": "protocol/t4/menu.py",
+      "tests": "tests/test_controller_menu.py",
+      "runtime_access": "read_only_STD_MENU_group4"
+    },
+    {
+      "key": "receiver_outputs",
+      "symbol": "Java_it_buildingapp_appoview_libraryt4_t4_RadioOutputStatusResult_parseResponse",
+      "address": "0x15870",
+      "symbol_bytes": 1076,
+      "binding": "0A/08@00.0A",
+      "decoder": "protocol/t4/radio.py",
+      "tests": "tests/test_receiver_native.py",
+      "runtime_access": "passive_reported_flags_and_raw_timers"
+    },
+    {
+      "key": "receiver_counts",
+      "symbol": "Java_it_buildingapp_appoview_libraryt4_t4_RadioReceiverTransmittersCounters_parseResponse",
+      "address": "0x175b8",
+      "symbol_bytes": 204,
+      "binding": "0A/70@00.0A",
+      "decoder": "protocol/t4/radio.py",
+      "tests": "tests/test_receiver_native.py",
+      "runtime_access": "passive_aggregate_counts_no_remote_identifiers"
+    },
+    {
+      "key": "receiver_protocol_wrapper",
+      "symbol": "Java_it_buildingapp_appoview_libraryt4_t4_RadioEncodedProtocolsAbilitation_parseResponse",
+      "address": "0x174fc",
+      "symbol_bytes": 188,
+      "decoder": "protocol/t4/radio.py",
+      "tests": "tests/test_receiver_native.py",
+      "runtime_access": "offline_integrity_codec_scoped_context_required"
+    },
+    {
+      "key": "receiver_memory_query",
+      "symbol": "Java_it_buildingapp_appoview_libraryt4_t4_RadioQueryMemoryResult_parseResponse",
+      "address": "0x14dcc",
+      "symbol_bytes": 1088,
+      "binding": "0A/25@00.0A",
+      "decoder": "protocol/t4/radio.py",
+      "tests": "tests/test_receiver_management.py",
+      "runtime_access": "bounded_scoped_queries_private_codes_discarded"
+    }
+  ]
+}
