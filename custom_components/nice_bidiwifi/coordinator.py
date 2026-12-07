@@ -983,7 +983,9 @@ class NiceBidiDataUpdateCoordinator(
         """Write one reviewed semantic DMP setting."""
         if setting not in (SETTINGS_BY_REGISTER.get((setting.group, setting.parameter)), TYPED_SETTINGS_BY_REGISTER.get((setting.group, setting.parameter))):
             raise HomeAssistantError("Nice setting is not in the reviewed parameter catalog")
-        if reason := self.setting_write_block_reason(setting):
+        # This is only preflight. The write below renews menu/admin evidence,
+        # then checks the strict deadline again before preparing and dispatching.
+        if reason := self.setting_write_block_reason(setting, for_display=True):
             raise HomeAssistantError(f"Nice setting {setting.key} cannot be written: {reason}")
         await self.async_write_dmp_register(
             setting.group,
@@ -1005,16 +1007,17 @@ class NiceBidiDataUpdateCoordinator(
     def setting_write_block_reason(
         self,
         setting: DmpSetting,
+        *, for_display=False,
     ) -> str | None:
         """Return a device-specific block reason for a reviewed setting."""
         if self.controller_menu.requires_menu(setting):
             try:
-                self.controller_menu.require_permission(setting)
+                self.controller_menu.require_permission(setting, for_display=for_display)
             except NiceParameterError as error:
                 return str(error)
         self.configuration.sync_session()
         self.parameters.setting_info = self.setting_info
-        return self.parameters.block_reason(setting, self.device_info)
+        return self.parameters.block_reason(setting, self.device_info, for_display=for_display)
 
     def _prepare_parameter_write(self, setting: DmpSetting, value: int):
         """Validate before side effects and again after asynchronous boundaries."""

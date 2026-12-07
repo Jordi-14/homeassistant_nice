@@ -495,7 +495,7 @@ class ControllerConfiguration:
             except NiceParameterError:
                 pass  # the write policy below explains the contradiction
         reason = (
-            owner.setting_write_block_reason(setting)
+            owner.setting_write_block_reason(setting, for_display=True)
             if setting is not None and index is None
             else "New writes require verified menu permissions and a reviewed binding"
         )
@@ -510,9 +510,9 @@ class ControllerConfiguration:
                 reason, gap = "Read-only motor current position", None
             elif definition.motor_setting is not None and index is not None:
                 try:
-                    owner.controller_menu.require_permission(definition.motor_setting)
+                    owner.controller_menu.require_permission(definition.motor_setting, for_display=True)
                     candidate = raw if raw is not None else (info.scalar_options[0] if info.scalar_options else info.minimum)
-                    repository.prepare_indexed_write(definition.motor_setting, candidate, index)
+                    repository.validate_indexed_write(definition.motor_setting, candidate, index, for_display=True)
                 except NiceParameterError as error:
                     reason = str(error)
                     gap = "controller.menu_wire" if "permission" in reason.lower() or "Pro controls" in reason else "controller.parameter_format"
@@ -556,10 +556,9 @@ class ControllerConfiguration:
                 raise HomeAssistantError("Option is not advertised by this controller")
             raw = values[value]
         else:
-            prepared = self._coordinator.parameters.prepare_native_write(
-                setting, value, index=index
-            )
-            raw = prepared.value
+            # Conversion is not authorization. The coordinator renews evidence
+            # before building a prepared write, including for indexed controls.
+            raw = ParameterCodec(expected_info, transformation_ratio=self.position_ratio()).to_raw(value)
         if index is not None:
             await self._coordinator.async_write_indexed_setting(setting, raw, index, expected_info=expected_info,
                 **({"expected_ratio": self.position_ratio()} if expected_info.function_type == 11 else {}))

@@ -19,8 +19,9 @@ credentials.
 
 Latest stable release: `v0.9.0`
 
-Current parameter-parity beta: **[v0.9.1b2](docs/controller_parameter_parity.md)**.
+Current parameter-parity beta: **[v0.9.1b3](docs/controller_parameter_parity.md)**.
 It adds broader controller settings, native value interpretation and live M1...Mn positions.
+The latest beta also fixes controls flickering unavailable during permission renewal.
 Enable prereleases deliberately to test it; stable 0.9.0 and rc5 remain available.
 
 ## Updating from 0.8.0

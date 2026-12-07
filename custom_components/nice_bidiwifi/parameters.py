@@ -15,6 +15,7 @@ from threading import RLock
 import time
 
 from .errors import NiceParameterError
+from .permission_context import DISPLAY_PERMISSION_MAX_AGE, WRITE_PERMISSION_MAX_AGE
 from .models.device import NiceDeviceInfo
 from .models.profiles import normalized_device_identity
 from .protocol.t4.menu import MenuPermission
@@ -294,14 +295,15 @@ class ParameterRepository:
             self._menu_permissions.clear()
 
     def block_reason(
-        self, setting: DmpSetting, device: NiceDeviceInfo | None = None
+        self, setting: DmpSetting, device: NiceDeviceInfo | None = None, *, for_display=False
     ) -> str | None:
         if reason := dmp_write_block_reason(device, setting.group, setting.parameter):
             return reason
         info = self.metadata(setting)
         if setting.requires_menu_permission:
             permission = self._menu_permissions.get(self.address(setting.group, setting.parameter))
-            if permission is None or permission.session_generation != self._menu_generation or not 0 <= time.monotonic() - permission.verified_monotonic <= 30 or permission.can_set() is None:
+            max_age = DISPLAY_PERMISSION_MAX_AGE if for_display else WRITE_PERMISSION_MAX_AGE
+            if permission is None or permission.session_generation != self._menu_generation or not 0 <= time.monotonic() - permission.verified_monotonic <= max_age or permission.can_set() is None:
                 return "controller menu permissions are not verified"
             if not permission.can_set():
                 return "controller menu denies this write for the current role"
@@ -453,6 +455,16 @@ class ParameterRepository:
 
     def prepare_indexed_write(self, setting: DmpSetting, value: int, index: int) -> PreparedParameterWrite:
         """Prepare only app-identified motor parameters with complete fresh evidence."""
+        info = self.validate_indexed_write(setting, value, index)
+        codec = ParameterCodec(info, transformation_ratio=self.position_ratio())
+        try:
+            payload = codec.encode(value)
+        except OverflowError as error:
+            raise NiceParameterError("Motor value does not fit its INFO width") from error
+        return PreparedParameterWrite(setting, value, payload, info.byte_order, self.address(setting.group, setting.parameter, index=index), info)
+
+    def validate_indexed_write(self, setting: DmpSetting, value: int, index: int, *, for_display=False) -> DmpInfo:
+        """Check a motor control without turning display evidence into a payload."""
         if MOTOR_SETTINGS.get((setting.group, setting.parameter)) != setting:
             raise NiceParameterError("Indexed setting is not in the reviewed motor catalog")
         if isinstance(index, bool) or not isinstance(index, int):
@@ -464,8 +476,9 @@ class ParameterRepository:
             raise NiceParameterError("Complete motor INFO with a native one-byte index is required")
         base = self.address(setting.group, setting.parameter)
         permission = self._menu_permissions.get(base)
+        max_age = DISPLAY_PERMISSION_MAX_AGE if for_display else WRITE_PERMISSION_MAX_AGE
         if (permission is None or permission.session_generation != self._menu_generation
-                or not 0 <= time.monotonic() - permission.verified_monotonic <= 30
+                or not 0 <= time.monotonic() - permission.verified_monotonic <= max_age
                 or permission.can_set() is not True):
             raise NiceParameterError("Fresh controller menu permission is required for this motor setting")
         # Indexed elements use controller INFO, not the legacy scalar fallback limits.
@@ -476,11 +489,7 @@ class ParameterRepository:
             raise NiceParameterError("Motor metadata is not currently supported")
         if self.support_for(address, "set") is SupportState.UNSUPPORTED:
             raise NiceParameterError("Controller rejected SET for this motor element")
-        try:
-            payload = codec.encode(value)
-        except OverflowError as error:
-            raise NiceParameterError("Motor value does not fit its INFO width") from error
-        return PreparedParameterWrite(setting, value, payload, info.byte_order, address, info)
+        return info
 
     def validate_motor_value(self, info: DmpInfo, value: int) -> None:
         """Reject sentinel/out-of-range peer readings before changing a vector."""

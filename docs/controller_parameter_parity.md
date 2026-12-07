@@ -1,9 +1,34 @@
-# Controller parameter parity: 0.9.1b2
+# Controller parameter parity: 0.9.1b3
 
 This beta refactors controller configuration around one native-derived
 INFO/value interpreter. It includes the indexed-motor support from b1 and adds
 the three areas identified in the app comparison: broader scalar settings,
 proper value interpretation and live per-motor current positions.
+
+## Changes from b2
+
+Settings no longer become unavailable just because a background permission
+renewal is waiting behind other reads. The display can reuse a complete menu
+and administrator context for up to five minutes, within the same device,
+firmware and authenticated session. A received denial, role change, reset or
+session change still blocks the affected controls immediately.
+
+This cache is not permission to send a command. An edit renews administrator
+access, controller menu and INFO before preparing the write. The existing
+30-second authorization deadline and final dispatch checks still apply. Delayed
+refreshes do not renew the cache's timestamp, and expired context is not retained
+indefinitely. The same policy covers raw compatibility numbers/switches,
+engineering numbers/selects and indexed motor controls.
+
+The controller-menu diagnostic shares that display context instead of waiting
+for a second inspection or holding up other diagnostic screens behind an already
+queued renewal. Its full acquisition timestamps remain in downloaded diagnostics.
+Actual old or contradictory automation-state readings still report stale; the
+beta does not relabel old gate telemetry as current.
+
+After updating, watch for settings repeatedly becoming unavailable and returning
+with the same value while the gate is idle. No controller parameter change or
+new position calibration is required for this fix.
 
 ## Broader settings
 
@@ -97,7 +122,7 @@ do not manufacture one.
 
 ## Updating and testing
 
-1. Select **v0.9.1b2** explicitly in HACS/Marketplace with prereleases enabled,
+1. Select **v0.9.1b3** explicitly in HACS/Marketplace with prereleases enabled,
    then restart HA. Stable 0.9.0, rc5 and b1 remain available. No re-pairing,
    controller learning or HA recalibration is required.
 2. With the gate stationary, inspect module access and enable Pro controls on a

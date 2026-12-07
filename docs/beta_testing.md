@@ -1,7 +1,7 @@
 # Beta Testing
 
 Current stable: **[0.9.0](release_0_9_0.md)**. The parameter-parity beta is
-**[0.9.1b2](controller_parameter_parity.md)**, with expanded controller parameters,
+**[0.9.1b3](controller_parameter_parity.md)**, with expanded controller parameters,
 native value interpretation and separate motor telemetry.
 **[0.9.0rc5](https://github.com/Jordi-14/homeassistant_nice/releases/tag/v0.9.0rc5)**
 remains available as the 0.9.0 test baseline and shares the stable runtime except

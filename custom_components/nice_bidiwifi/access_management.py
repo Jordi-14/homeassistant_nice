@@ -9,6 +9,7 @@ import time
 from homeassistant.exceptions import HomeAssistantError
 
 from .errors import NiceBidiError, NicePermissionError
+from .permission_context import WRITE_PERMISSION_MAX_AGE
 from .protocol.nhk.access import UserRole, validate_user_change
 
 
@@ -110,7 +111,7 @@ class AccessManagement:
             raise NicePermissionError("Access changes are blocked during calibration")
 
     def require_admin(self):
-        if self.role is not UserRole.ADMIN or time.monotonic() - self._verified_at > 30:
+        if self.role is not UserRole.ADMIN or not 0 <= time.monotonic() - self._verified_at <= WRITE_PERMISSION_MAX_AGE:
             raise NicePermissionError(
                 "Verified administrator permission is required; refresh paired users"
             )

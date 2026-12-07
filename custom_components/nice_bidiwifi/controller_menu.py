@@ -18,9 +18,10 @@ from .controller_catalog import PARAMETERS_BY_REGISTER
 from homeassistant.exceptions import HomeAssistantError
 
 from .errors import NiceBidiError, NiceParameterError, NiceReadPreemptedError
+from .permission_context import DISPLAY_PERMISSION_MAX_AGE, WRITE_PERMISSION_MAX_AGE
 from .protocol.t4.menu import MenuEntry, MenuPermission, MenuRole
 
-MENU_MAX_AGE = 30
+MENU_MAX_AGE = WRITE_PERMISSION_MAX_AGE
 MENU_REFRESH_AGE = 10
 MENU_RETRY_INTERVAL = 10
 
@@ -111,14 +112,16 @@ class ControllerMenu:
         self.identity = None
         self._owner.parameters.invalidate_menu_permissions()
 
-    def valid(self):
+    def valid(self, *, for_display=False):
         snapshot = self.snapshot
         return (
             snapshot is not None
             and not self._owner.observations.closed
             and snapshot.complete
             and self.captured is not None
-            and 0 <= time.monotonic() - self.captured <= MENU_MAX_AGE
+            and 0 <= time.monotonic() - self.captured <= (
+                DISPLAY_PERMISSION_MAX_AGE if for_display else MENU_MAX_AGE
+            )
             and snapshot.session_scope is not None
             and snapshot.session_scope
             == getattr(self._owner.client, "access_session_scope", None)
@@ -128,17 +131,24 @@ class ControllerMenu:
 
     @property
     def profile(self):
+        return self._profile()
+
+    def _profile(self, *, for_display=False):
         if (
             not self.enabled
-            or not self.valid()
+            or not self.valid(for_display=for_display)
             or not all(self.identity[1:])
             or not 0
             <= time.monotonic() - self._owner.access._verified_at
-            <= MENU_MAX_AGE
+            <= (DISPLAY_PERMISSION_MAX_AGE if for_display else MENU_MAX_AGE)
         ):
             return MenuRole.UNKNOWN
         try:
-            self._owner.access.require_admin()
+            if for_display:
+                if str(self._owner.access.role) != "admin":
+                    return MenuRole.UNKNOWN
+            else:
+                self._owner.access.require_admin()
         except NiceBidiError:
             return MenuRole.UNKNOWN
         return MenuRole.INSTALLER
@@ -146,7 +156,10 @@ class ControllerMenu:
     async def async_inspection_refresh(self):
         """Share the Pro renewal owner instead of competing diagnostic polls."""
         if self.enabled:
-            if self.valid():
+            if self.valid(for_display=True):
+                # The menu owner renews this context. A diagnostic viewer must
+                # not hold up other screens while that background job queues.
+                self.schedule()
                 return self.snapshot
             if self._task is not None:
                 await asyncio.shield(self._task)
@@ -161,8 +174,6 @@ class ControllerMenu:
 
     async def _async_refresh_locked(self, *, background):
         owner = self._owner
-        if self.enabled:
-            await owner.access.async_prepare_admin(background=background)
         owner.access.stationary_guard()
         owner.lifecycle.require_idle()
         self._last_attempt = time.monotonic()
@@ -170,9 +181,11 @@ class ControllerMenu:
         identity = self.device_identity()
         # Keep a still-valid snapshot visible while its replacement is read.
         # Public writes await this serialized refresh; failures still revoke it.
-        if not self.valid():
+        if not self.valid(for_display=True):
             self.invalidate()
         try:
+            if self.enabled:
+                await owner.access.async_prepare_admin(background=background)
             snapshot = await owner.hass.async_add_executor_job(
                 partial(
                     owner.client.read_controller_menu,
@@ -226,7 +239,7 @@ class ControllerMenu:
             # Yielding does not contradict a complete, still-fresh snapshot.
             # Keep its original timestamp; expiry, session/model changes and
             # real rejections still revoke it. Actual writes always refresh.
-            if generation != owner.observations.generation or not self.valid():
+            if generation != owner.observations.generation or not self.valid(for_display=True):
                 self.invalidate()
             self.last_error = type(error).__name__
             owner.async_update_listeners()
@@ -239,7 +252,7 @@ class ControllerMenu:
 
     def apply_profile(self):
         self._owner.parameters.invalidate_menu_permissions()
-        profile = self.profile
+        profile = self._profile(for_display=True)
         if profile is MenuRole.UNKNOWN:
             return
         for row in {row.binding: row for row in self.snapshot.records}.values():
@@ -264,20 +277,23 @@ class ControllerMenu:
                     profile,
                     entry,
                     self._owner.parameters.menu_generation,
+                    # Preserve the older evidence deadline if reading the menu
+                    # queued long enough for the administrator proof to age.
+                    verified_monotonic=min(self.captured, self._owner.access._verified_at),
                 ),
             )
 
     def requires_menu(self, setting):
         return setting.requires_menu_permission or self.enabled
 
-    def require_permission(self, setting):
+    def require_permission(self, setting, *, for_display=False):
         if not self.enabled:
             raise NiceParameterError(
                 "Pro controls are disabled; enable controller menu permissions in integration options"
             )
-        if not self.valid():
+        if not self.valid(for_display=for_display):
             raise NiceParameterError("Fresh controller menu permissions are required")
-        profile = self.profile
+        profile = self._profile(for_display=True) if for_display else self.profile
         snapshot = self.snapshot
         if profile is MenuRole.UNKNOWN or snapshot is None:
             raise NiceParameterError(
@@ -327,7 +343,8 @@ class ControllerMenu:
         )
 
     def report(self, *, include_records=False):
-        valid = self.valid()
+        valid = self.valid(for_display=True)
+        profile = self._profile(for_display=True)
         snapshot = self.snapshot
         result = {
             "state": "unavailable"
@@ -337,10 +354,11 @@ class ControllerMenu:
             else "controls_disabled"
             if not self.enabled
             else "admin_required"
-            if self.profile is MenuRole.UNKNOWN
+            if profile is MenuRole.UNKNOWN
             else "available",
             "pro_controls_enabled": self.enabled,
-            "menu_profile": str(self.profile),
+            "menu_profile": str(profile),
+            "context_purpose": "display_cache; writes renew and verify at dispatch",
             "profile_basis": "explicit_Pro_menu_selection",
             "device_authorization": "device_response_required",
             "module_admin_grants_installer": False,

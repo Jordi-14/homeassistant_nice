@@ -382,7 +382,7 @@ class NiceBidiNumber(NiceCoordinatorEntity, NumberEntity):
         """Return true when this config value should not be changed on this device."""
         return (
             self.coordinator.setting_write_block_reason(
-                self.entity_description.setting
+                self.entity_description.setting, for_display=True
             )
             is not None
         )

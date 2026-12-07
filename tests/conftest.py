@@ -679,6 +679,7 @@ class FakeCoordinator:
     def setting_write_block_reason(
         self,
         setting: DmpSetting,
+        *, for_display=False,
     ) -> str | None:
         """Return the production device-specific setting block reason."""
         return dmp_write_block_reason(

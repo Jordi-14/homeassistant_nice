@@ -411,7 +411,7 @@ async def test_preempted_menu_cannot_keep_expired_or_reset_grants(hass, change):
 
     def preempt(**kwargs):
         if change == "expiry":
-            menu.captured -= 31
+            menu.captured -= 301
         else:
             owner.observations.generation += 1
         raise NiceReadPreemptedError("higher priority work")
