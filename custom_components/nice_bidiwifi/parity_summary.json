@@ -9,9 +9,9 @@
   },
   "dispositions": {
     "supported_subset": 843,
-    "blocked": 822,
+    "blocked": 820,
     "generated_reference": 2,
-    "supported_read_only": 98,
+    "supported_read_only": 100,
     "implemented": 79,
     "privacy_protected": 9,
     "non_capability": 1,

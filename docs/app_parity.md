@@ -166,7 +166,7 @@ Implementation, device support, permissions and current availability are separat
 | `setup.access` | partial | 5 | none | setup.wnc_recovery, setup.ownership_removal, setup.cloud_registration, runtime.connection.code1 |
 | `installer.lifecycle` | partial | 6 | none | installer.bus_discovery, installer.commissioning, installer.radio_memory, installer.radio_mutation, installer.backup_restore, installer.replacement, installer.reset, installer.firmware_catalog, installer.interface_firmware, installer.controller_firmware, installer.host_adapter |
 | `cloud.organization` | partial | 7 | none | ecosystem.core_execution, ecosystem.device_adapter |
-| `controller.mc824h.motor_parameters` | blocked | 3 | None | mc824h.motor_parameter_layout |
+| `controller.mc824h.motor_parameters` | partial | 3 | none | mc824h.motor_parameter_layout |
 | `controller.mc824h.advanced_history` | blocked | 4 | None | mc824h.advanced_history_layout |
 | `installer.fg01h.force_map` | blocked | 6 | None | fg01h.force_map_learning |
 | `transport.core` | blocked | 5 | None | transport.core |

@@ -100,10 +100,17 @@ def build_dmp_write_frame(
     group: int,
     parameter: int,
     value: bytes,
+    *,
+    index: int | None = None,
 ) -> bytes:
     """Build a DMP register write frame."""
     if not value:
         raise ValueError("value must contain at least one byte")
+    if index is not None:
+        # Native T4Request @0x238b8 prefixes one index byte to SET data.
+        if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index <= 255:
+            raise ValueError("index must fit the native one-byte SET index")
+        value = bytes([index]) + value
     if len(value) > 0xFF:
         raise ValueError("value must fit in a DMP byte-length payload")
     args = [group, parameter, 0xA9, 0x00, len(value), *value]

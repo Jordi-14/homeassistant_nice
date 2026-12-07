@@ -7047,15 +7047,15 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "blocked",
+      "disposition": "supported_read_only",
       "family": "controller",
       "features": [
         "controller.configuration"
       ],
       "blocking_gaps": [
-        "controller.binding_map"
+        "controller.parameter_format"
       ],
-      "reason": "App enum ID is not a verified wire binding, permission or complete state-changing procedure.",
+      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -7159,15 +7159,15 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "blocked",
+      "disposition": "supported_read_only",
       "family": "controller",
       "features": [
         "controller.configuration"
       ],
       "blocking_gaps": [
-        "controller.binding_map"
+        "controller.parameter_format"
       ],
-      "reason": "App enum ID is not a verified wire binding, permission or complete state-changing procedure.",
+      "reason": "Read only when complete device INFO validates the scalar/indexed format; unknown formats remain blocked.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,

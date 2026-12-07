@@ -1,7 +1,7 @@
-"""Typed controller metadata, observations and reviewed scalar write policies.
+"""Typed controller metadata, observations and reviewed write policies.
 
 Wire formats remain protocol-specific. This repository contains no Home Assistant
-or network code and never assumes that an array index identifies a particular motor.
+or network code. Motor identities require the explicit app semantic allowlist.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from .models.profiles import normalized_device_identity
 from .protocol.t4.menu import MenuPermission
 from .protocol.t4.info import DmpInfo, scaled_value
 from .protocol.t4.settings import SETTINGS_BY_REGISTER, DmpSetting
+from .protocol.t4.motors import MAX_MOTOR_ELEMENTS, MOTOR_SETTINGS
 from .write_policy import dmp_write_block_reason
 
 
@@ -88,6 +89,7 @@ class PreparedParameterWrite:
     payload: bytes
     byte_order: str = "big"
     address: ParameterAddress | None = None
+    metadata: DmpInfo | None = None
 
 
 class ParameterRepository:
@@ -109,7 +111,9 @@ class ParameterRepository:
         return ParameterAddress(self.device_id, group, parameter, *target, index)
 
     def metadata(self, setting: DmpSetting) -> DmpInfo | None:
-        return self.setting_info.get(setting.key)
+        return self.setting_info.get(setting.key) or self.info_for(
+            self.address(setting.group, setting.parameter)
+        )
 
     def support_for(self, address: ParameterAddress, operation: str) -> SupportState:
         """Expose operation support without leaking mutable repository records."""
@@ -413,7 +417,7 @@ class ParameterRepository:
         )
 
     def prepare_native_write(
-        self, setting: DmpSetting, value: int | float, **kwargs
+        self, setting: DmpSetting, value: int | float, *, index=None, **kwargs
     ) -> PreparedParameterWrite:
         """Convert engineering units exactly; existing HA numbers retain their raw API."""
         try:
@@ -429,7 +433,62 @@ class ParameterRepository:
             raise NiceParameterError(
                 "value cannot be represented exactly by the controller"
             )
+        if index is not None:
+            return self.prepare_indexed_write(setting, int(raw), index)
         return self.prepare_write(setting, int(raw), **kwargs)
+
+    def prepare_indexed_write(self, setting: DmpSetting, value: int, index: int) -> PreparedParameterWrite:
+        """Prepare only app-identified motor parameters with complete fresh evidence."""
+        if MOTOR_SETTINGS.get((setting.group, setting.parameter)) != setting:
+            raise NiceParameterError("Indexed setting is not in the reviewed motor catalog")
+        if isinstance(index, bool) or not isinstance(index, int):
+            raise NiceParameterError("Motor index must be an integer")
+        info = self.metadata(setting)
+        if (info is None or not info.indexed or info.index_size != 1
+                or info.array_size is None or not 0 <= index < min(info.array_size, MAX_MOTOR_ELEMENTS)
+                or not 1 <= info.array_size <= MAX_MOTOR_ELEMENTS):
+            raise NiceParameterError("Complete motor INFO with a native one-byte index is required")
+        base = self.address(setting.group, setting.parameter)
+        permission = self._menu_permissions.get(base)
+        if (permission is None or permission.session_generation != self._menu_generation
+                or not 0 <= time.monotonic() - permission.verified_monotonic <= 30
+                or permission.can_set() is not True):
+            raise NiceParameterError("Fresh controller menu permission is required for this motor setting")
+        # Indexed elements use controller INFO, not the legacy scalar fallback limits.
+        if (not 1 <= info.size <= 8 or info.data_format not in {0, 0x25}
+                or info.byte_order not in {"big", "little"}
+                or info.values is not None and info.scalar_options is None
+                or not info.flags & 0x40 and info.flags & 0x30 == 0x30
+                or not info.flags & 0x40 and info.flags & 0x30 and not info.scale
+                or info.flags & 0x60 == 0x60 and not info.scalar_options):
+            raise NiceParameterError("Motor value format is not verified")
+        self.validate_motor_value(info, value)
+        address = self.address(setting.group, setting.parameter, index=index)
+        if self.support_for(base, "info") is not SupportState.SUPPORTED:
+            raise NiceParameterError("Motor metadata is not currently supported")
+        if self.support_for(address, "set") is SupportState.UNSUPPORTED:
+            raise NiceParameterError("Controller rejected SET for this motor element")
+        try:
+            payload = value.to_bytes(info.size, info.byte_order)
+        except OverflowError as error:
+            raise NiceParameterError("Motor value does not fit its INFO width") from error
+        return PreparedParameterWrite(setting, value, payload, info.byte_order, address, info)
+
+    @staticmethod
+    def validate_motor_value(info: DmpInfo, value: int) -> None:
+        """Reject sentinel/out-of-range peer readings before changing a vector."""
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise NiceParameterError("Motor value must be an integer")
+        if info.scalar_options:
+            valid = value in info.scalar_options
+        else:
+            if (info.minimum is None or info.maximum is None
+                    or info.step is None or info.step <= 0):
+                raise NiceParameterError("Motor INFO constraints are incomplete")
+            valid = (info.minimum <= value <= info.maximum
+                     and (value - info.minimum) % info.step == 0)
+        if not valid:
+            raise NiceParameterError("Motor value is outside the controller's range, step or options")
 
     def diagnostics(self) -> dict:
         with self._lock:

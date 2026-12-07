@@ -149,9 +149,9 @@ GAPS = (
     ),
     EvidenceGap(
         "controller.index_identity",
-        "Indexed element identities and writes remain unverified",
-        "An index is kept separate but is not assumed to be motor 1 or motor 2; model-specific layouts and write permissions are missing.",
-        "Recover the model-specific index-to-motor/leaf mapping, units and SET contract with sanitized fixtures.",
+        "Additional indexed semantics remain unverified",
+        "The app's 25 bound motor parameters use its explicit M(index + 1) mapping and verified one-byte indexed SET codec. Other indexed parameters do not acquire motor identities or write permission.",
+        "Extend the semantic allowlist only with a verified app mapping, codec and complete controller INFO/menu evidence. Wider-index SET formats remain unavailable.",
     ),
     EvidenceGap(
         "controller.action_binding",
@@ -173,9 +173,9 @@ GAPS = (
     ),
     EvidenceGap(
         "mc824h.motor_parameter_layout",
-        "MC824H motor-specific settings unverified",
-        "Complete per-motor addressing, scales and write validation are not established.",
-        "Capture app reads/writes and verify per-motor addressing and bounds on this model.",
+        "MC824H motor settings need live beta comparison",
+        "Motor mapping, metadata-driven reads and one-byte indexed writes are implemented from the app and native encoder. Specific MC824H firmware has not yet been compared on hardware with this implementation.",
+        "Compare the separate motor values and controller-advertised limits with Pro. Hardware feedback validates the port; it is not required to invent an index mapping already present in the app.",
     ),
     EvidenceGap(
         "mc824h.advanced_history_layout",
@@ -405,9 +405,9 @@ def _features() -> tuple[FeatureDefinition, ...]:
             FeatureDefinition(
                 key,
                 title,
-                Implementation.BLOCKED,
+                Implementation.PARTIAL if key == "controller.mc824h.motor_parameters" else Implementation.BLOCKED,
                 phase,
-                FeatureBinding(None, None, (("opcode", None),), ("opcode",)),
+                None if key == "controller.mc824h.motor_parameters" else FeatureBinding(None, None, (("opcode", None),), ("opcode",)),
                 gaps=(gap,),
             )
         )

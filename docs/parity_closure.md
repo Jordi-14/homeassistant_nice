@@ -11,7 +11,7 @@ No generic planned or review_required source disposition is accepted by the clos
 | Disposition | Source items | Meaning |
 | --- | ---: | --- |
 | app_prototype | 54 | App dummy/demo flow, not a verified operational protocol |
-| blocked | 822 | Named gap and negative execution boundary |
+| blocked | 820 | Named gap and negative execution boundary |
 | external_dependency | 394 | A host/hardware/transport dependency remains unavailable |
 | generated_reference | 2 | Resource/build constant retained only for provenance |
 | ha_native | 458 | Use native HA/Companion UI or software; no duplicate engine |
@@ -20,7 +20,7 @@ No generic planned or review_required source disposition is accepted by the clos
 | manufacturer_app | 543 | Use the manufacturer app for vendor-only workflows/resources |
 | non_capability | 1 | Sentinel or undefined enum item |
 | privacy_protected | 9 | Secret/security material deliberately excluded from generic probe/export |
-| supported_read_only | 98 | Read only with complete validated metadata |
+| supported_read_only | 100 | Read only with complete validated metadata |
 | supported_subset | 843 | Named runtime family exists with explicit additional gaps |
 | supporting_evidence | 628 | Shared model/utility/container, not a standalone capability |
 

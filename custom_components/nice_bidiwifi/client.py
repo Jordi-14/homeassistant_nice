@@ -932,16 +932,20 @@ class NiceBidiClient:
         """Send the parameter engine's exact validated payload to its scoped target."""
         target = prepared.address
         if (target is None or target.device_id != self.device_id
-                or (target.address, target.endpoint, target.index) != (0, 3, None)
+                or (target.address, target.endpoint) != (0, 3)
                 or (target.group, target.parameter) != (prepared.setting.group, prepared.setting.parameter)
-                or SETTINGS_BY_REGISTER.get((target.group, target.parameter)) != prepared.setting):
+                or (target.index is None and SETTINGS_BY_REGISTER.get((target.group, target.parameter)) != prepared.setting)):
             raise NiceParameterError("Prepared parameter has an incompatible target or definition")
+        if target.index is not None:
+            current = self.parameters.prepare_indexed_write(prepared.setting, prepared.value, target.index)
+            if current != prepared:
+                raise NiceParameterError("Motor metadata changed before writing")
         if not prepared.payload or prepared.byte_order not in {"big", "little"}:
             raise NiceParameterError("Prepared parameter has an invalid value format")
         if prepared.payload != prepared.value.to_bytes(len(prepared.payload), prepared.byte_order):
             raise NiceParameterError("Prepared parameter payload is inconsistent")
         return self._run_command_once(
-            lambda: self._write_dmp_register_locked(target.group, target.parameter, prepared.payload),
+            lambda: self._write_dmp_register_locked(target.group, target.parameter, prepared.payload, **({"index": target.index} if target.index is not None else {})),
             before_dispatch=before_dispatch,
         )
 
@@ -1353,6 +1357,8 @@ class NiceBidiClient:
         group: int,
         parameter: int,
         value: bytes,
+        *,
+        index: int | None = None,
     ) -> CommandReceipt:
         response, plains = self._t4_request_locked(
             "DMP",
@@ -1361,12 +1367,13 @@ class NiceBidiClient:
                 group,
                 parameter,
                 value,
+                index=index,
             ),
             *CONTROLLER_TARGET.as_tuple(),
             self.t4_timeout_ms,
         )
         self._raise_response_error(response, "T4_REQUEST")
-        address = self.parameters.address(group, parameter)
+        address = self.parameters.address(group, parameter, index=index)
         for plain in plains:
             try:
                 parsed = checked_dmp_reply(plain, target=CONTROLLER_TARGET.as_tuple(),
@@ -1467,7 +1474,20 @@ class NiceBidiClient:
             if preemptible and self._should_yield is not None and self._should_yield():
                 raise NiceReadPreemptedError("status read yielded to a pending command")
             self._read_dmp_register_locked(registers, *target, group, parameter, required=required)
-        status = status_from_dmp_registers(registers)
+        # A per-motor vector is not one combined gate position or scalar setting.
+        # Retain the poll's field identities so fresh nulls replace old scalar data.
+        motor_coordinates = any(
+            (info := self.parameters.info_for(self.parameters.address(4, p))) is not None and info.indexed
+            for p in (0x12, 0x13, 0x18, 0x19)
+        )
+        scalar_registers = {
+            key: replace(parsed, value=None)
+            if (motor_coordinates and key in {"04/11", "04/18", "04/19"})
+            or (info := self.parameters.info_for(self.parameters.address(parsed.group, parsed.parameter))) is not None and info.indexed
+            else parsed
+            for key, parsed in registers.items()
+        }
+        status = status_from_dmp_registers(scalar_registers)
         values = {}
         for key, parsed in registers.items():
             if "@" in key:

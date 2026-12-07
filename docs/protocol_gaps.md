@@ -274,11 +274,11 @@ Indexed source dependencies: 0. Full references are in the source inventory.
 
 ## `controller.index_identity`
 
-Indexed element identities and writes remain unverified.
+Additional indexed semantics remain unverified.
 
-Missing: An index is kept separate but is not assumed to be motor 1 or motor 2; model-specific layouts and write permissions are missing.
+Missing: The app's 25 bound motor parameters use its explicit M(index + 1) mapping and verified one-byte indexed SET codec. Other indexed parameters do not acquire motor identities or write permission.
 
-To unblock: Recover the model-specific index-to-motor/leaf mapping, units and SET contract with sanitized fixtures.
+To unblock: Extend the semantic allowlist only with a verified app mapping, codec and complete controller INFO/menu evidence. Wider-index SET formats remain unavailable.
 
 Indexed source dependencies: 0. Full references are in the source inventory.
 
@@ -314,11 +314,11 @@ Indexed source dependencies: 118. Full references are in the source inventory.
 
 ## `mc824h.motor_parameter_layout`
 
-MC824H motor-specific settings unverified.
+MC824H motor settings need live beta comparison.
 
-Missing: Complete per-motor addressing, scales and write validation are not established.
+Missing: Motor mapping, metadata-driven reads and one-byte indexed writes are implemented from the app and native encoder. Specific MC824H firmware has not yet been compared on hardware with this implementation.
 
-To unblock: Capture app reads/writes and verify per-motor addressing and bounds on this model.
+To unblock: Compare the separate motor values and controller-advertised limits with Pro. Hardware feedback validates the port; it is not required to invent an index mapping already present in the app.
 
 Indexed source dependencies: 0. Full references are in the source inventory.
 

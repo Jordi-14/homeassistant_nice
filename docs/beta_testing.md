@@ -1,11 +1,12 @@
 # Beta Testing
 
-Current stable: **[0.9.0](release_0_9_0.md)**. The retained prerelease for ongoing
-testing is **[0.9.0rc5](https://github.com/Jordi-14/homeassistant_nice/releases/tag/v0.9.0rc5)**.
-They share the same integration runtime except for the version number. Existing
-rc5 testers can keep their current installation. Earlier beta/RC downloads are
-withdrawn; the versioned sections below document historical changes rather than
-recommend installing those older builds.
+Current stable: **[0.9.0](release_0_9_0.md)**. The motor-parameter beta is
+**[0.9.1b1](indexed_motor_parameters.md)**, with separate app-identified motor
+settings. **[0.9.0rc5](https://github.com/Jordi-14/homeassistant_nice/releases/tag/v0.9.0rc5)**
+remains available as the 0.9.0 test baseline and shares the stable runtime except
+for its version number. Earlier beta/RC downloads are withdrawn; the versioned
+sections below document historical changes rather than recommend installing
+those older builds.
 
 Beta releases are intended for deliberate testing before changes reach the
 stable release. They may contain protocol, setup, entity, or migration behavior

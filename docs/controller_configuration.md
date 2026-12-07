@@ -14,13 +14,13 @@ The captured boolean INFO `01 00 01 41 02 00 01` is recognized as scalar off/on 
 
 Additional configuration sensors are disabled by default. Enabling one requests its reviewed INFO and scalar GET, without a broad speculative scan. Reads wait while moving/calibrating, run below status and user controls, and refresh in small batches. Metadata distinguishes missing, unsupported, undecoded and available values. Sensor attributes retain raw values and unresolved reasons; observation times and original read sources remain in downloaded diagnostics rather than entity history.
 
-Indexed replies use exact target/index echoes and separate element entities. A generic element index is never labelled M1/M2 or converted to a combined gate percentage. Indexed writes stay blocked until the identity and write layout are verified. Arrays larger than the bounded element limit are not scanned.
+Indexed replies use exact target/index echoes and separate element entities. The app's 25 bound motor settings use its explicit M(index + 1) naming and one-byte indexed SET codec, with controller INFO ranges/scales, fresh Pro-menu permission, administrator and stationary guards. The complete vector is read before a write; target and peer values are read back afterward, with no replay or corrective write. Other indexed parameters remain generic read-only elements; wider-index SETs and arrays larger than 16 are not enabled. Per-motor coordinates do not become a combined gate percentage. See [indexed motor beta](indexed_motor_parameters.md).
 
 35 additional scalar/enum settings use the reviewed controller bindings, complete INFO and fresh menu evidence. Explicit Pro controls mode selects the installer columns, following the reviewed Pro app path. Fresh module-admin access, stationary/calibration guards, target/session identity, exact ranges/options, one-send and readback checks remain mandatory. Device rejection is never overridden. Additional controls are enabled and visible when their metadata and menu support are verified; no controller value is changed simply by enabling the mode.
 
 ## Pro controls and authorization
 
-Pro selects installer permission columns for normal parameter SET requests. Its reviewed local PIN check compares against app-cached data rather than producing a separate device-role token. The b16 requirement for an invented controller-role proof is removed. HA's explicit Pro controls option selects a menu profile, not an authenticated controller role. Actual module authorization and controller replies remain authoritative. Password registers are not probed or modified to enable this mode, and unknown/indexed layouts remain blocked.
+Pro selects installer permission columns for normal parameter SET requests. Its reviewed local PIN check compares against app-cached data rather than producing a separate device-role token. The b16 requirement for an invented controller-role proof is removed. HA's explicit Pro controls option selects a menu profile, not an authenticated controller role. Actual module authorization and controller replies remain authoritative. Password registers are not probed or modified to enable this mode. Unknown formats and indexed parameters outside the reviewed motor contract remain blocked.
 
 Unknown wire formats, units, per-motor layouts, additional Pro actions and unverified bindings remain listed in the gap report. New clues should fill a decoder, binding, profile or index identity under these contracts, without replacing the HA adapters.
 
@@ -226,11 +226,11 @@ Bindings below are cross-checked evidence, not universal device support or write
 | `CTRL_PHASE_SHIFT_CLOSING` | `04/29` | selective INFO/GET | reviewed setter binding required |
 | `CTRL_PHASE_SHIFT_OPENING` | `04/28` | selective INFO/GET | reviewed setter binding required |
 | `CTRL_POSITION_AMPEROMETRIC_EXCLUSION` | `04/A4` | selective INFO/GET | reviewed setter binding required |
-| `CTRL_POSITION_CLOSING` | `04/19` | automation.position | controller.parameter_format |
+| `CTRL_POSITION_CLOSING` | `04/19` | automation.position | reviewed setter binding required |
 | `CTRL_POSITION_CURRENT` | `04/11` | automation.position | controller.parameter_format |
 | `CTRL_POSITION_MAXIMUM_OPENING` | `04/12` | selective INFO/GET | reviewed setter binding required |
 | `CTRL_POSITION_MINIMUM_CLOSING` | `04/13` | selective INFO/GET | reviewed setter binding required |
-| `CTRL_POSITION_OPENING` | `04/18` | automation.position | controller.parameter_format |
+| `CTRL_POSITION_OPENING` | `04/18` | automation.position | reviewed setter binding required |
 | `CTRL_POSITION_PHOTO_EXCLUSION` | `04/AF` | selective INFO/GET | reviewed setter binding required |
 | `CTRL_POSITION_RECOVERY_FOR_SENSIBLE_BORDER` | `04/2E` | selective INFO/GET | reviewed setter binding required |
 | `CTRL_PREFLASHING` | `04/94` | selective INFO/GET | existing scalar setter |

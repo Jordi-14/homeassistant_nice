@@ -13,6 +13,7 @@ from .protocol.t4.options import (
     STANDBY_MODES,
 )
 from .protocol.t4.settings import SETTINGS_BY_REGISTER, DmpSetting
+from .protocol.t4.motors import MOTOR_SETTINGS, MOTOR_SYMBOLS
 
 # Reviewed configuration GET candidates. No menu, credential, radio memory,
 # reset, relearning, execute, installer or unidentified register is probed.
@@ -27,6 +28,8 @@ READ_PARAMETERS = frozenset(
         0x13,
         0x16,
         0x17,
+        0x18,
+        0x19,
         *range(0x1B, 0x1F),
         *range(0x21, 0x27),
         *range(0x28, 0x2F),
@@ -101,7 +104,7 @@ ENUM_FUNCTIONS = {
 UNITS = {
     **{p: "%" for p in (0x42, 0x43, 0x45, 0x46, 0x4A, 0x4B)},
     **{p: "s" for p in (0x5A, 0x5B, 0x5C, 0x81, 0x85, 0x89, 0x8D, 0x91, 0x95, 0x99)},
-    **{p: "pulses" for p in (0x10, 0x12, 0x13, 0x21, 0x22, 0x23, 0x24, 0x25)},
+    **{p: "pulses" for p in (0x10, 0x12, 0x13, 0x18, 0x19, 0x21, 0x22, 0x23, 0x24, 0x25)},
 }
 
 
@@ -184,6 +187,10 @@ class ControllerParameter:
     @property
     def setting(self) -> DmpSetting | None:
         return SETTINGS_BY_REGISTER.get(self.binding) if self.binding else None
+
+    @property
+    def motor_setting(self) -> DmpSetting | None:
+        return MOTOR_SETTINGS.get(self.binding) if self.symbol in MOTOR_SYMBOLS else None
 
     @property
     def unit(self) -> str | None:

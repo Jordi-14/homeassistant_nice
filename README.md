@@ -19,6 +19,10 @@ credentials.
 
 Latest stable release: `v0.9.0`
 
+Current motor-parameter beta: **[v0.9.1b1](docs/indexed_motor_parameters.md)**.
+It adds separate M1/M2 settings using the Pro app's indexed parameter handling.
+Enable prereleases deliberately to test it; stable 0.9.0 and rc5 remain available.
+
 ## Updating from 0.8.0
 
 **[Read the 0.9.0 upgrade guide](docs/release_0_9_0.md)** before updating. It

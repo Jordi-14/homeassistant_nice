@@ -19,6 +19,7 @@ from .errors import NiceBidiError, NiceParameterError, NiceReadPreemptedError
 from .parameters import ParameterAddress, SupportState
 from .protocol.t4.info import DmpInfo, scaled_value
 from .protocol.t4.settings import ADDITIONAL_SETTINGS
+from .protocol.t4.motors import MOTOR_SETTINGS, motor_name
 
 MAX_INDEXED_ELEMENTS = 16
 CONFIGURATION_REFRESH_SECONDS = 300
@@ -89,6 +90,7 @@ class ControllerConfiguration:
         self._pro_metadata_task = None
         self._pro_attempts = {}
         self._remove_tick = None
+        self.motor_write_lock = asyncio.Lock()
 
     def sync_session(self):
         epoch = getattr(self._coordinator.client, "reconnect_count", None)
@@ -109,8 +111,12 @@ class ControllerConfiguration:
         generation = self._generation
         try:
             pending = []
-            for setting in ADDITIONAL_SETTINGS:
+            seen = set()
+            for setting in (*ADDITIONAL_SETTINGS, *MOTOR_SETTINGS.values()):
                 address = owner.parameters.address(setting.group, setting.parameter)
+                if address in seen:
+                    continue
+                seen.add(address)
                 if owner.parameters.info_for(address) is not None or self._pro_attempts.get(address, 0) >= 3:
                     continue
                 if owner.parameters.support_for(address, "info") is SupportState.UNSUPPORTED:
@@ -426,7 +432,7 @@ class ControllerConfiguration:
                 (label for label, code in labels if raw == code),
                 f"{raw}: Unlisted code",
             )
-        setting = definition.setting
+        setting = definition.motor_setting if index is not None else definition.setting
         if setting is not None and not info.indexed:
             dynamic_max = None
             if setting.dynamic_max_field and owner.data is not None:
@@ -453,10 +459,17 @@ class ControllerConfiguration:
             else None
         )
         if info.indexed:
-            reason, gap = (
-                "Indexed writes require verified element identities and layout",
-                "controller.index_identity",
-            )
+            reason, gap = "Indexed motor identity is not defined by the app", "controller.index_identity"
+            if definition.motor_setting is not None and index is not None:
+                try:
+                    owner.controller_menu.require_permission(definition.motor_setting)
+                    candidate = raw if raw is not None else (info.scalar_options[0] if info.scalar_options else info.minimum)
+                    repository.prepare_indexed_write(definition.motor_setting, candidate, index)
+                except NiceParameterError as error:
+                    reason = str(error)
+                    gap = "controller.menu_wire" if "permission" in reason.lower() or "Pro controls" in reason else "controller.parameter_format"
+                else:
+                    reason, gap = None, None
         if reason is None and hasattr(owner,"access") and str(owner.access.role)!="admin":
             reason="Verified administrator permission is required"
         if reason is None and hasattr(owner, "lifecycle"):
@@ -485,8 +498,10 @@ class ControllerConfiguration:
     async def async_write(self, key: str, value, *, option=False, index=None):
         definition = self.definition(key)
         view = self.view(key, index=index)
-        if not view.writable or definition.setting is None:
+        setting = definition.motor_setting if index is not None else definition.setting
+        if not view.writable or setting is None:
             raise HomeAssistantError(view.reason or "Parameter is not writable")
+        expected_info = self._coordinator.parameters.info_for(self.address(definition))
         if option:
             values = dict(view.options)
             if value not in values:
@@ -494,15 +509,19 @@ class ControllerConfiguration:
             raw = values[value]
         else:
             prepared = self._coordinator.parameters.prepare_native_write(
-                definition.setting, value
+                setting, value, index=index
             )
             raw = prepared.value
-        await self._coordinator.async_write_setting(definition.setting, raw)
+        if index is not None:
+            await self._coordinator.async_write_indexed_setting(setting, raw, index, expected_info=expected_info)
+        else:
+            await self._coordinator.async_write_setting(setting, raw)
 
     def report(self):
         result = {}
         for key, definition in PARAMETERS_BY_KEY.items():
-            if definition.existing_read:
+            info = self._coordinator.parameters.info_for(self._coordinator.parameters.address(*definition.binding)) if definition.binding else None
+            if definition.existing_read and not (definition.motor_setting and info and info.indexed):
                 result[key] = {
                     "state": "implemented",
                     "operation": definition.existing_read,
@@ -539,4 +558,12 @@ class ControllerConfiguration:
                 "binding": definition.binding,
                 "app_id": definition.app_id,
             }
+            if definition.motor_setting and info and info.indexed and info.array_size is not None:
+                result[key]["motor_elements"] = [
+                    {"index": i, "motor": motor_name(i),
+                     "state": (element := self.view(key, index=i)).state,
+                     "value": element.value, "raw_value": element.raw_value,
+                     "writable": element.writable, "reason": element.reason}
+                    for i in range(min(info.array_size, MAX_INDEXED_ELEMENTS))
+                ]
         return result

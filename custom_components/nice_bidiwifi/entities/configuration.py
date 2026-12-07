@@ -12,6 +12,7 @@ from ..configuration import MAX_INDEXED_ELEMENTS
 from ..controller_catalog import PARAMETERS, parameter_for_setting
 from ..entity import NiceCoordinatorEntity
 from ..protocol.t4.settings import SETTINGS, ADDITIONAL_SETTINGS
+from ..protocol.t4.motors import motor_name
 
 
 class ConfigurationEntity(NiceCoordinatorEntity):
@@ -25,7 +26,7 @@ class ConfigurationEntity(NiceCoordinatorEntity):
         title = definition.title
         if index is not None:
             suffix += f"_element_{index}"
-            title += f" element {index}"
+            title += f" {motor_name(index)}" if definition.motor_setting else f" element {index}"
         super().__init__(
             coordinator,
             entry,
@@ -36,13 +37,18 @@ class ConfigurationEntity(NiceCoordinatorEntity):
         )
         self.definition = definition
         self.index = index
-        if domain in {"number", "select"} and definition.setting is not None and definition.setting.requires_menu_permission:
+        self._parameter_title = title
+        if domain in {"number", "select"} and self.setting is not None and self.setting.requires_menu_permission:
             self._attr_entity_registry_enabled_default = True
             self._attr_entity_registry_visible_default = True
 
     async def async_added_to_hass(self):
         await super().async_added_to_hass()
         self.async_on_remove(self.coordinator.configuration.watch(self.definition.key))
+
+    @property
+    def setting(self):
+        return self.definition.motor_setting if self.index is not None else self.definition.setting
 
     @property
     def view(self):
@@ -65,9 +71,10 @@ class ConfigurationEntity(NiceCoordinatorEntity):
             "raw_value": view.raw_value,
             "writable": view.writable,
             "element_index": self.index,
-            "identity_basis": "unassigned_index"
+            "identity_basis": "MyNice_Pro_motor_index_plus_one" if self.index is not None and self.definition.motor_setting else "unassigned_index"
             if self.index is not None
             else "controller_parameter",
+            **({"motor": motor_name(self.index)} if self.index is not None and self.definition.motor_setting else {}),
         }
 
 
@@ -87,9 +94,9 @@ class ConfigurationSensor(ConfigurationEntity, SensorEntity):
 
 
 class ConfigurationSelect(ConfigurationEntity, SelectEntity):
-    def __init__(self, coordinator, entry, definition):
-        super().__init__(coordinator, entry, definition, "select")
-        if not definition.setting.requires_menu_permission:
+    def __init__(self, coordinator, entry, definition, *, index=None):
+        super().__init__(coordinator, entry, definition, "select", index=index)
+        if not self.setting.requires_menu_permission:
             self._attr_translation_key = definition.setting.key
             del self._attr_name
 
@@ -99,35 +106,35 @@ class ConfigurationSelect(ConfigurationEntity, SelectEntity):
 
     @property
     def options(self):
-        if self.definition.setting.requires_menu_permission:
+        if self.setting.requires_menu_permission:
             return [label for label, _ in self.view.options]
         return [f"code_{code}" for _, code in self.view.options]
 
     @property
     def current_option(self):
-        if self.definition.setting.requires_menu_permission:
+        if self.setting.requires_menu_permission:
             return next((label for label, code in self.view.options if code == self.view.raw_value), None)
         value = f"code_{self.view.raw_value}"
         return value if value in self.options else None
 
     async def async_select_option(self, option):
         choices = {f"code_{code}": label for label, code in self.view.options}
-        if self.definition.setting.requires_menu_permission:
+        if self.setting.requires_menu_permission:
             choices.update({label: label for label, _ in self.view.options})
         if option not in choices:
             raise HomeAssistantError("Option is not advertised by this controller")
         await self.coordinator.configuration.async_write(
-            self.definition.key, choices[option], option=True
+            self.definition.key, choices[option], option=True, **({"index": self.index} if self.index is not None else {})
         )
 
 
 class ConfigurationNumber(ConfigurationEntity, NumberEntity):
     _attr_mode = NumberMode.BOX
 
-    def __init__(self, coordinator, entry, definition):
-        super().__init__(coordinator, entry, definition, "number")
+    def __init__(self, coordinator, entry, definition, *, index=None):
+        super().__init__(coordinator, entry, definition, "number", index=index)
         self._attr_translation_key = "controller_parameter_value"
-        self._attr_translation_placeholders = {"parameter": definition.title}
+        self._attr_translation_placeholders = {"parameter": self._parameter_title}
         del self._attr_name
         # Existing bus_t4_* entities retain their identities and raw integer API.
 
@@ -162,7 +169,7 @@ class ConfigurationNumber(ConfigurationEntity, NumberEntity):
         return self.view.step or 1
 
     async def async_set_native_value(self, value):
-        await self.coordinator.configuration.async_write(self.definition.key, value)
+        await self.coordinator.configuration.async_write(self.definition.key, value, **({"index": self.index} if self.index is not None else {}))
 
 
 def setup_configuration_sensors(coordinator, entry, async_add_entities):
@@ -224,6 +231,21 @@ def configuration_controls(coordinator, entry, kind):
             entities.append(ConfigurationSelect(coordinator, entry, definition))
         elif kind == "number" and not view.options:
             entities.append(ConfigurationNumber(coordinator, entry, definition))
+    if coordinator.controller_menu.enabled:
+        for definition in PARAMETERS:
+            if definition.motor_setting is None or not definition.safe_read:
+                continue
+            info = coordinator.parameters.info_for(coordinator.configuration.address(definition))
+            if not info or not info.indexed or info.array_size is None or not 1 <= info.array_size <= MAX_INDEXED_ELEMENTS:
+                continue
+            for index in range(info.array_size):
+                view = coordinator.configuration.view(definition.key, index=index)
+                if not view.writable:
+                    continue
+                if kind == "select" and view.options:
+                    entities.append(ConfigurationSelect(coordinator, entry, definition, index=index))
+                elif kind == "number" and not view.options:
+                    entities.append(ConfigurationNumber(coordinator, entry, definition, index=index))
     return entities
 
 

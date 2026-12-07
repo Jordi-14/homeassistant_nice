@@ -120,6 +120,7 @@ from .models.commands import (
 from .models.config import NiceEntryConfig
 from .protocol.t4.info import decode_version_entry
 from .protocol.t4.settings import SETTINGS, SETTINGS_BY_REGISTER, DmpSetting
+from .protocol.t4.motors import MAX_MOTOR_ELEMENTS, MOTOR_SETTINGS
 from .protocol.t4.status import STATUS_FIELD_REGISTERS
 from .protocol.t4.actions import T4_ACTION_BY_KEY
 from .write_policy import dmp_write_block_reason
@@ -916,6 +917,50 @@ class NiceBidiDataUpdateCoordinator(
         )
         await self._async_write_dmp_register(group, parameter, value, size=size)
 
+    async def async_write_indexed_setting(self, setting: DmpSetting, value: int, index: int, *, expected_info=None) -> None:
+        """Change one app-identified motor element; read back the complete vector."""
+        if MOTOR_SETTINGS.get((setting.group, setting.parameter)) != setting:
+            raise HomeAssistantError("Motor setting is not in the reviewed catalog")
+        if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < MAX_MOTOR_ELEMENTS:
+            raise HomeAssistantError("Invalid motor index")
+        async with self.configuration.motor_write_lock:
+            self.lifecycle.require_idle()
+            self.access.stationary_guard()
+            try:
+                await self.controller_menu.async_prepare_write(setting)
+                await self.access.async_prepare_admin()
+                prepared = self._prepare_indexed_parameter_write(setting, value, index)
+                if expected_info is not None and prepared.metadata != expected_info:
+                    raise NiceParameterError("Motor metadata changed; refresh the control before writing")
+                generation = self.observations.generation
+                baseline = {}
+                for element in range(prepared.metadata.array_size):
+                    raw = await self.hass.async_add_executor_job(partial(
+                        self.client.read_dmp_indexed, setting.group, setting.parameter, element, preemptible=True,
+                    ))
+                    if generation != self.observations.generation:
+                        raise NiceParameterError("Motor read belongs to an obsolete session")
+                    observed = self.parameters.observe(self.parameters.address(setting.group, setting.parameter, index=element), raw)
+                    if observed.raw_value is None:
+                        raise NiceParameterError("All motor values must be readable before writing one element")
+                    self.parameters.validate_motor_value(prepared.metadata, observed.raw_value)
+                    baseline[element] = observed.raw_value
+                    if self._prepare_indexed_parameter_write(setting, value, index) != prepared:
+                        raise NiceParameterError("Motor metadata changed before writing")
+                await self.position_controller._async_cancel_position_target()
+                await self._async_write_dmp_register(setting.group, setting.parameter, value,
+                                                   index=index, indexed_baseline=baseline, indexed_generation=generation)
+            except NiceBidiError as error:
+                raise HomeAssistantError(str(error)) from error
+
+    def _prepare_indexed_parameter_write(self, setting, value, index):
+        self.configuration.sync_session()
+        self.lifecycle.require_idle()
+        self.controller_menu.require_permission(setting)
+        self.access.require_admin()
+        self.access.stationary_guard()
+        return self.parameters.prepare_indexed_write(setting, value, index)
+
     async def async_write_setting(
         self,
         setting: DmpSetting,
@@ -1100,13 +1145,17 @@ class NiceBidiDataUpdateCoordinator(
         *,
         size: int = 1,
         refresh: bool = True,
+        index: int | None = None,
+        indexed_baseline: dict[int, int] | None = None,
+        indexed_generation: int | None = None,
     ) -> None:
         """Validate a reviewed parameter, write once and verify only that value."""
-        setting = SETTINGS_BY_REGISTER.get((group, parameter))
+        setting = (MOTOR_SETTINGS if index is not None else SETTINGS_BY_REGISTER).get((group, parameter))
         if setting is None:
             raise HomeAssistantError("Nice DMP write is not in the reviewed parameter catalog")
         try:
-            prepared = self._prepare_parameter_write(setting, value)
+            prepared = (self._prepare_indexed_parameter_write(setting, value, index)
+                        if index is not None else self._prepare_parameter_write(setting, value))
         except NiceParameterError as err:
             raise HomeAssistantError(f"Nice setting {setting.key} cannot be written: {err}") from err
         self.lifecycle.require_idle()
@@ -1115,6 +1164,8 @@ class NiceBidiDataUpdateCoordinator(
         except NiceBidiError as error:
             raise HomeAssistantError(str(error)) from error
         command_name = f"dmp_{group:02X}_{parameter:02X}_set"
+        if index is not None:
+            command_name = f"dmp_{group:02X}_{parameter:02X}_index_{index}_set"
         size = len(prepared.payload)
         command = NiceCommand(
             key=command_name,
@@ -1124,15 +1175,19 @@ class NiceBidiDataUpdateCoordinator(
                 ("parameter", parameter),
                 ("value", value),
                 ("size", size),
-            ),
+            ) + ((("index", index),) if index is not None else ()),
         )
         def before_dispatch():
+            if index is not None and (indexed_generation is None or indexed_generation != self.observations.generation):
+                raise NiceParameterError("Motor baseline belongs to an obsolete session")
             self.lifecycle.require_idle_at_dispatch()
             self.access.require_admin()
             self.access.stationary_guard()
-            current = self._prepare_parameter_write(setting, value)
-            if current.payload != prepared.payload or current.byte_order != prepared.byte_order:
+            current = (self._prepare_indexed_parameter_write(setting, value, index)
+                       if index is not None else self._prepare_parameter_write(setting, value))
+            if current != prepared:
                 raise NiceParameterError("controller metadata changed before dispatch; retry the setting")
+        readback_generation = self.observations.generation
         result = await self._async_execute_command(command,
             partial(self.client.write_parameter, prepared, before_dispatch=before_dispatch), label="DMP write")
         # Verification is a read, not a retry of the potentially completed write.
@@ -1141,7 +1196,8 @@ class NiceBidiDataUpdateCoordinator(
         readback_failure = None
         try:
             raw = await self.hass.async_add_executor_job(partial(
-                self.client.read_dmp_value, group, parameter, preemptible=True,
+                self.client.read_dmp_indexed if index is not None else self.client.read_dmp_value,
+                group, parameter, *([index] if index is not None else []), preemptible=True,
             ))
         except (NiceBidiError, OSError) as err:
             verification_error = type(err).__name__
@@ -1149,24 +1205,59 @@ class NiceBidiDataUpdateCoordinator(
         # Another command may have completed while this readback was waiting.
         if self.command_executor.state.last_result is not result:
             return
+        if index is not None and readback_generation != self.observations.generation:
+            self.command_executor.state.last_result = replace(result, verification=CommandVerification.UNAVAILABLE,
+                details=(*result.details, ("readback_error", "obsolete_session")))
+            self.async_update_listeners()
+            return
         if readback_failure is not None and not isinstance(readback_failure, (NiceReadPreemptedError, NiceResponseError)):
             self._set_connection_state(
                 CONNECTION_STATE_AUTH_FAILED if isinstance(readback_failure, NiceBidiAuthError) else CONNECTION_STATE_FAILED
             )
             self.connection_runtime.last_error = f"Setting sent; readback unavailable: {readback_failure}"
-        observed = self.parameters.observe(self.parameters.address(group, parameter), raw, source="readback")
+        observed = self.parameters.observe(self.parameters.address(group, parameter, index=index), raw, source="readback")
         verification = (
             CommandVerification.UNAVAILABLE if observed.raw_value is None
             else CommandVerification.VERIFIED if observed.raw_value == value
             else CommandVerification.MISMATCH
         )
         details = (*result.details, ("requested_value", value), ("readback_value", observed.raw_value))
+        if index is not None:
+            peers = {}
+            for element in indexed_baseline or {}:
+                if element == index:
+                    continue
+                try:
+                    peer_raw = await self.hass.async_add_executor_job(partial(
+                        self.client.read_dmp_indexed, group, parameter, element, preemptible=True,
+                    ))
+                except (NiceBidiError, OSError):
+                    peer_raw = None
+                if self.command_executor.state.last_result is not result or readback_generation != self.observations.generation:
+                    if self.command_executor.state.last_result is result:
+                        self.command_executor.state.last_result = replace(result, verification=CommandVerification.UNAVAILABLE,
+                            details=(*result.details, ("readback_error", "obsolete_session")))
+                    self.async_update_listeners()
+                    return
+                peer = self.parameters.observe(self.parameters.address(group, parameter, index=element), peer_raw, source="readback")
+                peers[element] = peer.raw_value
+            changed = tuple(i for i, current in peers.items() if current is not None and current != indexed_baseline[i])
+            if changed:
+                verification = CommandVerification.MISMATCH
+            elif any(current is None for current in peers.values()) and verification is CommandVerification.VERIFIED:
+                verification = CommandVerification.UNAVAILABLE
+            details += (("motor_index", index), ("peer_readbacks", tuple(peers.items())), ("changed_peer_indexes", changed))
         if verification_error:
             details += (("readback_error", verification_error),)
         verified_result = replace(result, verification=verification, details=details)
         self.incidents.verification(command, verified_result)
         if self.command_executor.state.last_result is result:
             self.command_executor.state.last_result = verified_result
+        if index is not None:
+            self.async_update_listeners()
+            if verification is CommandVerification.MISMATCH:
+                raise HomeAssistantError("Motor verification failed: target mismatch or another motor value changed; no corrective write was sent")
+            return
         key = f"{group:02X}/{parameter:02X}"
         self.observations.apply_update({setting.key: observed.raw_value} if setting.legacy_status else {}, {key: raw.hex(" ") if raw else ""},
                                        source="readback", baseline=self.data)
