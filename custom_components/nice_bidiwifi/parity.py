@@ -246,6 +246,12 @@ def classify_source(row, facts):
                 "controller",
             )
         if definition is not None:
+            if definition.motor_action is not None:
+                return (
+                    "supported_subset", ("controller.configuration",), (),
+                    "Native-verified M1/M2 manual DEP frames behind optional supervised motor covers. Actual per-motor feedback/limits, indexed layout/count and editable-position capability checks, watchdogs, Pro/admin and lifecycle/session guards apply. Hardware safety behavior remains unverified; movement covers are limited to confirmed two-motor devices.",
+                    "controller",
+                )
             if definition.reviewed_action:
                 return (
                     "implemented",

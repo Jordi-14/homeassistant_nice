@@ -19,6 +19,7 @@ from .entities.factory import (
     EntitySupport,
 )
 from .entity import NiceCoordinatorEntity
+from .entities.motor_cover import setup_motor_covers
 from .runtime import get_coordinator
 
 PARALLEL_UPDATES = 1
@@ -50,6 +51,7 @@ async def async_setup_entry(
         )
     )
 
+    setup_motor_covers(coordinator, entry, async_add_entities)
 
 class NiceBidiCover(NiceCoordinatorEntity, CoverEntity):
     """Nice gate cover."""

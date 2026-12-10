@@ -8,8 +8,9 @@ from homeassistant.components.sensor import SensorEntity
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.exceptions import HomeAssistantError
 
-from ..configuration import MAX_INDEXED_ELEMENTS
-from ..controller_catalog import PARAMETERS, parameter_for_setting
+from ..configuration import MAX_INDEXED_ELEMENTS, scalar_info_valid
+from ..parameters import SupportState
+from ..controller_catalog import PARAMETERS
 from ..entity import NiceCoordinatorEntity
 from ..protocol.t4.settings import SETTINGS, ADDITIONAL_SETTINGS, APP_SETTINGS, TYPED_SETTINGS_BY_REGISTER
 from ..protocol.t4.motors import motor_name
@@ -192,13 +193,11 @@ def setup_configuration_sensors(coordinator, entry, async_add_entities):
             if not definition.safe_read:
                 continue
             group, parameter = definition.binding
-            identity = (group, parameter, None)
-            if identity not in added:
-                entities.append(ConfigurationSensor(coordinator, entry, definition))
-                added.add(identity)
             info = coordinator.parameters.info_for(
                 coordinator.configuration.address(definition)
             )
+            if info is None or not scalar_info_valid(info):
+                continue
             if (
                 info
                 and info.indexed
@@ -207,32 +206,47 @@ def setup_configuration_sensors(coordinator, entry, async_add_entities):
             ):
                 for index in range(info.array_size):
                     identity = (group, parameter, index)
-                    if identity not in added:
+                    address = coordinator.configuration.address(definition, index)
+                    if identity not in added and coordinator.parameters.support_for(address, "get") is not SupportState.UNSUPPORTED:
                         entities.append(
                             ConfigurationSensor(
                                 coordinator, entry, definition, index=index
                             )
                         )
                         added.add(identity)
+            elif not info.indexed:
+                identity = (group, parameter, None)
+                address = coordinator.configuration.address(definition)
+                if identity not in added and coordinator.parameters.support_for(address, "get") is not SupportState.UNSUPPORTED:
+                    entities.append(ConfigurationSensor(coordinator, entry, definition))
+                    added.add(identity)
         if entities:
             async_add_entities(entities)
 
     add_new()
-    entry.async_on_unload(coordinator.async_add_listener(add_new))
+    remove = coordinator.async_add_listener(add_new)
+    entry.async_on_unload(remove)
+    return remove
 
 
 def configuration_controls(coordinator, entry, kind):
     if not hasattr(coordinator, "configuration"):
         return []
-    if kind == "select":
-        entities = [ConfigurationSelect(coordinator, entry, parameter_for_setting(key))
-                    for key in ("photo_close_mode", "always_close_mode")]
-    else:
-        entities = [ConfigurationNumber(coordinator, entry, parameter_for_setting(setting.key))
-                    for setting in SETTINGS.values() if not setting.requires_menu_permission
-                    and setting.kind != "boolean" and setting.key not in {"photo_close_mode", "always_close_mode"}]
-    for setting in (*ADDITIONAL_SETTINGS, *APP_SETTINGS, *(TYPED_SETTINGS_BY_REGISTER.values() if coordinator.controller_menu.enabled else ())):
+    entities = []
+    seen = set()
+    candidates = (
+        *(setting for setting in SETTINGS.values() if not setting.requires_menu_permission and setting.kind != "boolean"),
+        *ADDITIONAL_SETTINGS, *APP_SETTINGS,
+        *(TYPED_SETTINGS_BY_REGISTER.values() if coordinator.controller_menu.enabled else ()),
+    )
+    for setting in candidates:
         definition = next(row for row in PARAMETERS if row.binding == (setting.group, setting.parameter))
+        if definition.binding in seen:
+            continue
+        seen.add(definition.binding)
+        info = coordinator.parameters.info_for(coordinator.configuration.address(definition))
+        if info is None or info.indexed or not scalar_info_valid(info):
+            continue
         view = coordinator.configuration.view(definition.key)
         if not view.writable:
             continue
@@ -271,4 +285,6 @@ def setup_configuration_controls(coordinator, entry, kind, async_add_entities):
         if rows:
             async_add_entities(rows)
     add_new()
-    entry.async_on_unload(coordinator.async_add_listener(add_new))
+    remove = coordinator.async_add_listener(add_new)
+    entry.async_on_unload(remove)
+    return remove

@@ -746,6 +746,8 @@ class NiceBidiPositionController(RuntimeController["NiceBidiDataUpdateCoordinato
 
     async def async_set_position(self, target_position: int) -> None:
         """Move toward a target percentage and stop after the target is reached."""
+        if hasattr(self._coordinator, "motor_control"):
+            await self._coordinator.motor_control.async_interrupt()
         await self._coordinator.calibration_controller._async_cancel_calibration(reason="set_position")
         await self._async_cancel_post_command_refresh()
         target = max(0, min(100, target_position))

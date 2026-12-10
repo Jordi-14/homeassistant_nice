@@ -468,6 +468,8 @@ class NiceEventController(RuntimeController):
         event = self._coordinator.position_controller._normalize_live_position_event(
             event
         )
+        if hasattr(self._coordinator, "motor_control"):
+            self._coordinator.motor_control.observe_event(event)
         if event.kind is not NiceEventKind.DIAGNOSTIC:
             self.diagnostic_reports.observe_state(event.state)
         # LOCAL-DIAGNOSTIC(pr55): abnormal-stop detection; see controllers/events.py:_check_abnormal_stop.

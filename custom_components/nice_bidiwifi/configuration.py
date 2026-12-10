@@ -198,6 +198,8 @@ class ControllerConfiguration:
         owner = self._coordinator
         if owner.observations.closed or not owner.last_update_success or owner.config_entry.pref_disable_polling or owner.lifecycle.block_reason() is not None or "ctrl_position_current" not in self._watched:
             return
+        if hasattr(owner, "motor_control") and owner.motor_control.active:
+            return  # The movement owner reads its own scoped feedback.
         interval = 1 if owner.reported_moving else 5
         if (time.monotonic() - self._last_attempt.get("ctrl_position_current", float("-inf")) >= interval
                 and (self._telemetry_task is None or self._telemetry_task.done())):
@@ -594,6 +596,14 @@ class ControllerConfiguration:
                     "writable": supported,
                     "gap": None,
                 }
+                continue
+            if definition.motor_action is not None:
+                motor, direction = definition.motor_action
+                reason = self._coordinator.motor_control.block_reason(motor, stop=direction == "stop")
+                result[key] = {"state": "implemented", "reason": reason,
+                               "operation": f"motor_cover.M{motor + 1}.{direction}",
+                               "app_id": definition.app_id, "writable": reason is None,
+                               "gap": None, "movement": "feedback_watched_manual_commands"}
                 continue
             view = self.view(key)
             result[key] = {

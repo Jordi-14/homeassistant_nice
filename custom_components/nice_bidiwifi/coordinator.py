@@ -19,6 +19,7 @@ from homeassistant.util import dt as dt_util
 
 from .calibration import NiceBidiCalibrationController
 from .capabilities import NiceCapabilityService
+from .motor_control import MotorControlRuntime
 from .calibration_constants import (  # noqa: F401 - re-exported for compatibility.
     CALIBRATION_COMMAND_PAUSE_SECONDS,
     CALIBRATION_ENDPOINT_TOLERANCE,
@@ -290,6 +291,7 @@ class NiceBidiDataUpdateCoordinator(
         self.incidents = IncidentTimeline(entry.data)
         self.diagnostic_runtime = DiagnosticRuntime(self)
         self.access = AccessManagement(self)
+        self.motor_control = MotorControlRuntime(self)
         self.lifecycle = LifecycleRuntime(self)
         self.ecosystem = EcosystemRuntime(self)
         self.event_controller = NiceEventController(self)
@@ -804,6 +806,9 @@ class NiceBidiDataUpdateCoordinator(
 
     async def async_send_action(self, action: str) -> None:
         """Send an open, close, or stop command."""
+        if action not in {"open", "close", "stop"}:
+            raise HomeAssistantError("Gate action must be open, close or stop")
+        await self.motor_control.async_interrupt()
         self.access.control_guard()
         self.lifecycle.control_guard(action)
         await self.position_controller._async_cancel_position_target()
@@ -819,6 +824,7 @@ class NiceBidiDataUpdateCoordinator(
             raise HomeAssistantError(
                 f"Nice T4 action {action!r} is not advertised by this device"
             )
+        await self.motor_control.async_interrupt()
         self.access.control_guard()
         self.lifecycle.control_guard(action)
         await self.position_controller._async_cancel_position_target()
@@ -967,6 +973,8 @@ class NiceBidiDataUpdateCoordinator(
                 raise HomeAssistantError(str(error)) from error
 
     def _prepare_indexed_parameter_write(self, setting, value, index):
+        if self.motor_control.busy:
+            raise NiceParameterError("Configuration writes are blocked during individual motor movement")
         self.configuration.sync_session()
         self.lifecycle.require_idle()
         self.controller_menu.require_permission(setting)
@@ -1010,6 +1018,8 @@ class NiceBidiDataUpdateCoordinator(
         *, for_display=False,
     ) -> str | None:
         """Return a device-specific block reason for a reviewed setting."""
+        if self.motor_control.busy:
+            return "Configuration writes are blocked during individual motor movement"
         if self.controller_menu.requires_menu(setting):
             try:
                 self.controller_menu.require_permission(setting, for_display=for_display)
@@ -1021,6 +1031,8 @@ class NiceBidiDataUpdateCoordinator(
 
     def _prepare_parameter_write(self, setting: DmpSetting, value: int):
         """Validate before side effects and again after asynchronous boundaries."""
+        if self.motor_control.busy:
+            raise NiceParameterError("Configuration writes are blocked during individual motor movement")
         self.configuration.sync_session()
         if self.controller_menu.requires_menu(setting):
             self.controller_menu.require_permission(setting)
@@ -1070,6 +1082,8 @@ class NiceBidiDataUpdateCoordinator(
     def _control_dispatch_guard(self, action):
         require_gate_adapter(self.device_info)
         try:
+            if self.motor_control.busy and action not in {"stop", "stop_remote"}:
+                raise HomeAssistantError("An individual motor movement is active")
             if self.observations.closed and action not in {"stop", "stop_remote"}:
                 raise HomeAssistantError("Integration is shutting down")
             self.access.control_guard()
@@ -1345,6 +1359,7 @@ class NiceBidiDataUpdateCoordinator(
 
     async def async_reconnect(self) -> None:
         """Force the current NHK/TLS session to be recreated."""
+        await self.motor_control.async_interrupt()
         if self.observations.closed:
             return
         self.observations.invalidate()
@@ -1362,6 +1377,7 @@ class NiceBidiDataUpdateCoordinator(
 
     async def async_shutdown(self) -> None:
         """Close the persistent connection."""
+        await self.motor_control.async_interrupt(close=True)
         self.observations.invalidate(close=True)
         self.configuration.close()
         await self.ecosystem.async_close()

@@ -5265,15 +5265,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "blocked",
+      "disposition": "supported_subset",
       "family": "controller",
       "features": [
         "controller.configuration"
       ],
-      "blocking_gaps": [
-        "controller.action_binding"
-      ],
-      "reason": "App enum ID is not a verified wire binding, permission or complete state-changing procedure.",
+      "blocking_gaps": [],
+      "reason": "Native-verified M1/M2 manual DEP frames behind optional supervised motor covers. Actual per-motor feedback/limits, indexed layout/count and editable-position capability checks, watchdogs, Pro/admin and lifecycle/session guards apply. Hardware safety behavior remains unverified; movement covers are limited to confirmed two-motor devices.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -5293,15 +5291,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "blocked",
+      "disposition": "supported_subset",
       "family": "controller",
       "features": [
         "controller.configuration"
       ],
-      "blocking_gaps": [
-        "controller.action_binding"
-      ],
-      "reason": "App enum ID is not a verified wire binding, permission or complete state-changing procedure.",
+      "blocking_gaps": [],
+      "reason": "Native-verified M1/M2 manual DEP frames behind optional supervised motor covers. Actual per-motor feedback/limits, indexed layout/count and editable-position capability checks, watchdogs, Pro/admin and lifecycle/session guards apply. Hardware safety behavior remains unverified; movement covers are limited to confirmed two-motor devices.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -5321,15 +5317,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "blocked",
+      "disposition": "supported_subset",
       "family": "controller",
       "features": [
         "controller.configuration"
       ],
-      "blocking_gaps": [
-        "controller.action_binding"
-      ],
-      "reason": "App enum ID is not a verified wire binding, permission or complete state-changing procedure.",
+      "blocking_gaps": [],
+      "reason": "Native-verified M1/M2 manual DEP frames behind optional supervised motor covers. Actual per-motor feedback/limits, indexed layout/count and editable-position capability checks, watchdogs, Pro/admin and lifecycle/session guards apply. Hardware safety behavior remains unverified; movement covers are limited to confirmed two-motor devices.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -5349,15 +5343,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "blocked",
+      "disposition": "supported_subset",
       "family": "controller",
       "features": [
         "controller.configuration"
       ],
-      "blocking_gaps": [
-        "controller.action_binding"
-      ],
-      "reason": "App enum ID is not a verified wire binding, permission or complete state-changing procedure.",
+      "blocking_gaps": [],
+      "reason": "Native-verified M1/M2 manual DEP frames behind optional supervised motor covers. Actual per-motor feedback/limits, indexed layout/count and editable-position capability checks, watchdogs, Pro/admin and lifecycle/session guards apply. Hardware safety behavior remains unverified; movement covers are limited to confirmed two-motor devices.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -5377,15 +5369,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "blocked",
+      "disposition": "supported_subset",
       "family": "controller",
       "features": [
         "controller.configuration"
       ],
-      "blocking_gaps": [
-        "controller.action_binding"
-      ],
-      "reason": "App enum ID is not a verified wire binding, permission or complete state-changing procedure.",
+      "blocking_gaps": [],
+      "reason": "Native-verified M1/M2 manual DEP frames behind optional supervised motor covers. Actual per-motor feedback/limits, indexed layout/count and editable-position capability checks, watchdogs, Pro/admin and lifecycle/session guards apply. Hardware safety behavior remains unverified; movement covers are limited to confirmed two-motor devices.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,
@@ -5405,15 +5395,13 @@
       "sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
       "original_kind": "controller_command",
       "effective_role": "controller_command",
-      "disposition": "blocked",
+      "disposition": "supported_subset",
       "family": "controller",
       "features": [
         "controller.configuration"
       ],
-      "blocking_gaps": [
-        "controller.action_binding"
-      ],
-      "reason": "App enum ID is not a verified wire binding, permission or complete state-changing procedure.",
+      "blocking_gaps": [],
+      "reason": "Native-verified M1/M2 manual DEP frames behind optional supervised motor covers. Actual per-motor feedback/limits, indexed layout/count and editable-position capability checks, watchdogs, Pro/admin and lifecycle/session guards apply. Hardware safety behavior remains unverified; movement covers are limited to confirmed two-motor devices.",
       "source_evidence": {
         "source_sha256": "a80a5806d68c27479973009c176b3c137a7e54a7cfb7e0b70c84d0b851306b10",
         "prototype_markers": false,

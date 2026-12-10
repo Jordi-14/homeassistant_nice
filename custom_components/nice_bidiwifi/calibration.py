@@ -208,6 +208,8 @@ class NiceBidiCalibrationController(RuntimeController["NiceBidiDataUpdateCoordin
 
     async def async_start_position_calibration(self) -> None:
         """Start a background position calibration run."""
+        if hasattr(self._coordinator, "motor_control"):
+            await self._coordinator.motor_control.async_interrupt()
         task = self._calibration_task
         if task is not None and not task.done():
             raise HomeAssistantError("Nice position calibration is already running")

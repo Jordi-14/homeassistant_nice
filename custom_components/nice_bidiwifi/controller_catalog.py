@@ -14,6 +14,7 @@ from .protocol.t4.options import (
 )
 from .protocol.t4.settings import SETTINGS_BY_REGISTER, TYPED_SETTINGS_BY_REGISTER, DmpSetting
 from .protocol.t4.motors import MOTOR_SETTINGS, MOTOR_SYMBOLS
+from .protocol.t4.motor_actions import MOTOR_ACTIONS
 
 # Reviewed configuration GET candidates. No menu, credential, radio memory,
 # reset, relearning, execute, installer or unidentified register is probed.
@@ -163,6 +164,10 @@ class ControllerParameter:
         return ACTION_BINDINGS.get(self.symbol)
 
     @property
+    def motor_action(self):
+        return MOTOR_ACTIONS.get(self.symbol)
+
+    @property
     def safe_read(self) -> bool:
         return (
             self.protocol == "DMP"
@@ -211,6 +216,8 @@ class ControllerParameter:
 
     @property
     def gap(self) -> str | None:
+        if self.motor_action is not None:
+            return None
         if self.binding is None:
             return (
                 "controller.action_binding"

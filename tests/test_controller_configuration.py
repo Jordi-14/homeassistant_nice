@@ -241,7 +241,9 @@ async def test_diagnostics_list_actions_using_the_existing_verified_binding(hass
     report = instance.configuration.report()
     assert report["ctrl_open_partial_1"]["operation"] == "t4.partial_open_1"
     assert report["ctrl_open_partial_1"]["state"] == "implemented"
-    assert report["ctrl_man_present_open_motor_1"]["gap"] == "controller.action_binding"
+    assert report["ctrl_man_present_open_motor_1"]["operation"] == "motor_cover.M1.open"
+    assert report["ctrl_man_present_open_motor_1"]["gap"] is None
+    assert not report["ctrl_man_present_open_motor_1"]["writable"]
     await instance.async_shutdown()
 
 

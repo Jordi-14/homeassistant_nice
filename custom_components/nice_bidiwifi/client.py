@@ -871,6 +871,21 @@ class NiceBidiClient:
             raise ValueError(f"action must be one of: {valid}")
         self._run_command_once(lambda: self._send_dep_action_locked(action), before_dispatch=before_dispatch)
 
+    def send_motor_action(self, motor: int, direction: str, *, before_dispatch=None, on_dispatch=None):
+        """Send one manual pulse/stop; never retry an uncertain movement."""
+        from .protocol.t4.motor_actions import build_motor_action_frame
+        frame = build_motor_action_frame(motor, direction)
+
+        def send():
+            if before_dispatch is not None:
+                before_dispatch()
+            if on_dispatch is not None:
+                on_dispatch()
+            response, _ = self._t4_request_locked("DEP", frame, 0, 3, self.t4_timeout_ms)
+            self._raise_response_error(response, "T4_REQUEST")
+
+        return self._run_command_once(send, before_dispatch=before_dispatch)
+
     def send_t4_action(self, action: str, *, before_dispatch=None) -> None:
         """Send a T4 action as the NHK `T4Action` service, the way MyNice Welcome drives IT4WIFI modules."""
         if action not in DEP_ACTION_COMMANDS:

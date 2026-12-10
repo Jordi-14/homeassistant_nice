@@ -179,11 +179,13 @@ def documents() -> dict[str, str]:
     ]
     for definition in PARAMETERS:
         binding = (
+            "DEP/01/C1/" + f"{definition.motor_action[0] * 16 + {'stop': 0, 'open': 1, 'close': 2}[definition.motor_action[1]]:02X}"
+            if definition.motor_action is not None else
             "/".join(f"{value:02X}" for value in definition.binding)
             if definition.binding
             else "unresolved"
         )
-        read = definition.existing_read or (
+        read = "feedback-watched motor cover/stop" if definition.motor_action is not None else definition.existing_read or (
             "selective INFO/GET"
             if definition.safe_read
             else "existing action"
@@ -191,6 +193,8 @@ def documents() -> dict[str, str]:
             else "blocked"
         )
         write = (
+            "Pro/admin + comparable position INFO; supervised motor cover"
+            if definition.motor_action is not None else
             "existing t4." + definition.reviewed_action
             if definition.reviewed_action
             else "Pro controls + current menu/INFO"

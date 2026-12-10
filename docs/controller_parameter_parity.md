@@ -1,4 +1,4 @@
-# Controller parameter parity: 0.9.1b3
+# Controller parameter parity: 0.9.1b4
 
 This beta refactors controller configuration around one native-derived
 INFO/value interpreter. It includes the indexed-motor support from b1 and adds
@@ -122,8 +122,8 @@ do not manufacture one.
 
 ## Updating and testing
 
-1. Select **v0.9.1b3** explicitly in HACS/Marketplace with prereleases enabled,
-   then restart HA. Stable 0.9.0, rc5 and b1 remain available. No re-pairing,
+1. Select **v0.9.1b4** explicitly in HACS/Marketplace with prereleases enabled,
+   then restart HA. Stable 0.9.0 and rc5 remain available. Superseded 0.9.1b1/b2 releases have been withdrawn. No re-pairing,
    controller learning or HA recalibration is required.
 2. With the gate stationary, inspect module access and enable Pro controls on a
    supported administrator account. Allow the initial batched reads to finish;
@@ -151,3 +151,6 @@ constraints, conversion context and per-motor entries. They should explain a
 missing field or failed verification. No real gate setting was changed during
 development. Installer procedures, Wi-Fi setup, receiver programming and firmware
 are outside this beta's implementation scope.
+
+The optional individual motor covers and capability-based entity discovery added
+in b4 are documented in [Individual motor covers](motor_covers.md).

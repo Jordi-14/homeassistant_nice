@@ -420,8 +420,9 @@ class NiceConnectionRouter:
 
     def read_dmp_indexed(self, group: int, parameter: int, index: int, **kwargs):
         background = kwargs.pop("background", False)
+        feedback = kwargs.pop("feedback", False)
         return self._read("read_dmp_indexed", group, parameter, index,
-                          operation_priority=OperationPriority.DIAGNOSTIC if background else None, **kwargs)
+                          operation_priority=OperationPriority.READBACK if feedback else OperationPriority.DIAGNOSTIC if background else None, **kwargs)
 
     def read_bus_profiles(self):
         return self._read("read_bus_profiles", operation_priority=OperationPriority.READBACK)
@@ -501,6 +502,11 @@ class NiceConnectionRouter:
 
     def send_dep_action(self, action: str, *, before_dispatch: Callable[[], None] | None = None) -> None:
         self._write("send_dep_action", action, before_dispatch=before_dispatch)
+
+    def send_motor_action(self, motor: int, direction: str, *, before_dispatch=None, on_dispatch=None):
+        return self._write("send_motor_action", motor, direction, before_dispatch=before_dispatch,
+                           **({"on_dispatch": on_dispatch} if on_dispatch is not None else {}),
+                           operation_priority=OperationPriority.STOP if direction == "stop" else OperationPriority.CONTROL)
 
     def send_t4_action(self, action: str, *, before_dispatch: Callable[[], None] | None = None) -> None:
         self._write("send_t4_action", action, before_dispatch=before_dispatch)

@@ -99,6 +99,8 @@ class AccessManagement:
 
     def stationary_guard(self):
         owner = self._owner
+        if hasattr(owner, "motor_control") and owner.motor_control.active:
+            raise NicePermissionError("An individual motor movement is active")
         if owner.observations.closed:
             raise NicePermissionError("Integration is shutting down")
         if (

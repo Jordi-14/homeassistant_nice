@@ -19,10 +19,13 @@ credentials.
 
 Latest stable release: `v0.9.0`
 
-Current parameter-parity beta: **[v0.9.1b3](docs/controller_parameter_parity.md)**.
-It adds broader controller settings, native value interpretation and live M1...Mn positions.
-The latest beta also fixes controls flickering unavailable during permission renewal.
-Enable prereleases deliberately to test it; stable 0.9.0 and rc5 remain available.
+Current beta: **[v0.9.1b4](docs/motor_covers.md)**.
+It adds optional M1/M2 motor covers on controllers with confirmed two-motor
+capabilities and discovers optional parameter entities from actual device metadata.
+It includes the earlier [parameter-parity improvements](docs/controller_parameter_parity.md)
+and permission-refresh fixes. Individual motor controls are disabled by default
+and intended for attended maintenance testing.
+Enable prereleases deliberately; stable 0.9.0 and rc5 remain available.
 
 ## Updating from 0.8.0
 

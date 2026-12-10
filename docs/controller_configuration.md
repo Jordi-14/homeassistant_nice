@@ -171,12 +171,12 @@ Bindings below are cross-checked evidence, not universal device support or write
 | `CTRL_MANAGEMENT_DISCHARGING_OPENING` | `04/2C` | selective INFO/GET | reviewed setter binding required |
 | `CTRL_MANEUVERS_COUNTER` | `04/B3` | selective INFO/GET | reviewed setter binding required |
 | `CTRL_MANUAL_FORCE` | `04/4F` | selective INFO/GET | Pro controls + current menu/INFO |
-| `CTRL_MAN_PRESENT_CLOSE_MOTOR_1` | `unresolved` | blocked | controller.action_binding |
-| `CTRL_MAN_PRESENT_CLOSE_MOTOR_2` | `unresolved` | blocked | controller.action_binding |
-| `CTRL_MAN_PRESENT_OPEN_MOTOR_1` | `unresolved` | blocked | controller.action_binding |
-| `CTRL_MAN_PRESENT_OPEN_MOTOR_2` | `unresolved` | blocked | controller.action_binding |
-| `CTRL_MAN_PRESENT_STOP_MOTOR_1` | `unresolved` | blocked | controller.action_binding |
-| `CTRL_MAN_PRESENT_STOP_MOTOR_2` | `unresolved` | blocked | controller.action_binding |
+| `CTRL_MAN_PRESENT_CLOSE_MOTOR_1` | `DEP/01/C1/02` | feedback-watched motor cover/stop | Pro/admin + comparable position INFO; supervised motor cover |
+| `CTRL_MAN_PRESENT_CLOSE_MOTOR_2` | `DEP/01/C1/12` | feedback-watched motor cover/stop | Pro/admin + comparable position INFO; supervised motor cover |
+| `CTRL_MAN_PRESENT_OPEN_MOTOR_1` | `DEP/01/C1/01` | feedback-watched motor cover/stop | Pro/admin + comparable position INFO; supervised motor cover |
+| `CTRL_MAN_PRESENT_OPEN_MOTOR_2` | `DEP/01/C1/11` | feedback-watched motor cover/stop | Pro/admin + comparable position INFO; supervised motor cover |
+| `CTRL_MAN_PRESENT_STOP_MOTOR_1` | `DEP/01/C1/00` | feedback-watched motor cover/stop | Pro/admin + comparable position INFO; supervised motor cover |
+| `CTRL_MAN_PRESENT_STOP_MOTOR_2` | `DEP/01/C1/10` | feedback-watched motor cover/stop | Pro/admin + comparable position INFO; supervised motor cover |
 | `CTRL_MINIMUM_FREQUENCY` | `04/AC` | selective INFO/GET | Pro controls + current menu/INFO |
 | `CTRL_MODE_COMMAND` | `04/60` | blocked | controller.parameter_format |
 | `CTRL_MODE_COMMAND_ALT_CLOSE` | `04/6C` | selective INFO/GET | Pro controls + current menu/INFO |

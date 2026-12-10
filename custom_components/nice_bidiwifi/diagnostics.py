@@ -223,6 +223,7 @@ async def async_get_config_entry_diagnostics(
                 None,
             ),
         },
+        "motor_control": coordinator.motor_control.report() if hasattr(coordinator, "motor_control") else {},
         "command": {
             "last_command": coordinator.last_command,
             "last_command_latency_ms": coordinator.last_command_latency_ms,
