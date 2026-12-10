@@ -1,9 +1,42 @@
-# Controller parameter parity: 0.9.1b4
+# Controller parameter parity: 0.9.1b5
 
 This beta refactors controller configuration around one native-derived
 INFO/value interpreter. It includes the indexed-motor support from b1 and adds
 the three areas identified in the app comparison: broader scalar settings,
 proper value interpretation and live per-motor current positions.
+
+## Changes from b4
+
+This beta corrects six areas checked against the original apps:
+
+- Hardware sensors and diagnostic cards share the same interpretation and honor
+  the controller's availability descriptors. The unsupported universal -9°C
+  correction is removed, so a temperature may read 9°C higher after updating.
+  Negative temperature values use the app's sign-magnitude format.
+- An existing motor target outside its advertised step no longer disables the
+  editor or blocks an edit to another motor. Existing peer values are preserved
+  exactly; a new proposed value must still meet the controller's range and step.
+- Compatible one-element current/open/closed arrays feed the existing main
+  cover through native index-0 reads. This creates no duplicate cover. Required
+  coordinate-ratio telemetry is acquired without enabling Pro controls, with a
+  bounded initial attempt and ordinary refreshes if it is unavailable.
+- Each partial-open target uses its own units, scale and converted limit. Raw
+  live position is no longer assumed to be a percentage from its destination
+  address. A controller without usable metadata, encoder endpoints or an
+  existing explicit scalar calibration may therefore show an unknown percentage
+  until an HA scalar calibration is completed. This is HA stopping calibration,
+  not manufacturer travel-limit learning. See [Position calibration](position_calibration.md).
+- Recognized account roles accept the app's capitalization variants. Deliberate
+  role edits preserve the returned client and notification metadata rather than
+  replacing it with placeholders. This adds no notification preference editor.
+- Clock drift uses an explicitly zoned source and its actual capture time.
+  Ambiguous controller times remain unknown rather than assuming HA's timezone.
+
+Updating does not automatically change controller settings, saved motor targets,
+partial-open profiles or the controller clock. Existing saved calibration
+profiles remain stored. A reliable position source is required before an
+intermediate percentage movement can start; losing that source during such a
+movement requests Stop.
 
 ## Changes from b2
 
@@ -122,9 +155,11 @@ do not manufacture one.
 
 ## Updating and testing
 
-1. Select **v0.9.1b4** explicitly in HACS/Marketplace with prereleases enabled,
-   then restart HA. Stable 0.9.0 and rc5 remain available. Superseded 0.9.1b1/b2 releases have been withdrawn. No re-pairing,
-   controller learning or HA recalibration is required.
+1. Select **v0.9.1b5** explicitly in HACS/Marketplace with prereleases enabled,
+   then restart HA. Stable 0.9.0 and rc5 remain available. Superseded 0.9.1b1/b2 releases have been withdrawn. No re-pairing
+   or controller learning is required. Existing
+   calibration remains stored; see the position-source exception above if an
+   intermediate percentage becomes unknown.
 2. With the gate stationary, inspect module access and enable Pro controls on a
    supported administrator account. Allow the initial batched reads to finish;
    discovering a larger supported menu can take several minutes.
