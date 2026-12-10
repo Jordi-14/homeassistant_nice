@@ -118,3 +118,19 @@ def test_virtual_position_ratio_is_acquired_without_pro_controls(count):
     assert sum((group, parameter) == (4, 0x10) for group, parameter, _ in calls) == 1
     assert client._read_status_locked().position == 50
     assert sum((group, parameter) == (4, 0x10) for group, parameter, _ in calls) == 1
+
+
+def test_missing_virtual_ratio_is_not_probed_again_on_every_status_tick():
+    client, calls = _position_client(virtual=True)
+    original = client._t4_request_locked
+
+    def exchange(protocol, payload, *args):
+        if payload[9:11] == b"\x04\x10":
+            calls.append((4, 0x10, payload))
+            return b"<Response/>", []
+        return original(protocol, payload, *args)
+
+    client._t4_request_locked = exchange
+    assert client._read_status_locked().position is None
+    assert client._read_status_locked().position is None
+    assert sum((group, parameter) == (4, 0x10) for group, parameter, _ in calls) == 1
