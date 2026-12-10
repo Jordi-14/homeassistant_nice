@@ -2579,12 +2579,18 @@ class NiceBidiCalibrationController(RuntimeController["NiceBidiDataUpdateCoordin
     @staticmethod
     def _has_encoder_calibration_data(status: NiceBidiStatus) -> bool:
         """Return true when a status can support encoder-based calibration."""
+        from .position import NiceBidiPositionController
+
+        try:
+            closed, opened = NiceBidiPositionController._encoder_bounds(status)
+        except (ValueError, ZeroDivisionError):
+            return False
         return (
             status.current_position is not None
             and status.position is not None
             and status.closed_position is not None
             and status.open_position is not None
-            and status.closed_position != status.open_position
+            and closed != opened
             and "Position/Invalid" not in status.registers
             and "NHK/T4CalibratedPosition" not in status.registers
             and (status.observed_fields is None or "position" in status.observed_fields)

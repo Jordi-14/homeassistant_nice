@@ -166,3 +166,19 @@ def test_fractional_bounds_keep_raw_thresholds_representable():
     assert NiceBidiPositionController._clamp_raw(status, -1) == 2
     assert NiceBidiPositionController._clamp_raw(status, 100) == 7
     assert NiceBidiPositionController._raw_for_percent(status, 100) == 7
+
+
+def test_equal_raw_endpoints_with_different_units_can_support_encoder_calibration():
+    from custom_components.nice_bidiwifi.calibration import (
+        NiceBidiCalibrationController,
+    )
+    from custom_components.nice_bidiwifi.position import NiceBidiPositionController
+
+    meters = DmpInfo(2, 0, 20, 0x11, minimum=0, maximum=10000, scale=1000)
+    closed_meters = DmpInfo(2, 0, 20, 0x11, minimum=0, maximum=10000, scale=500)
+    status = status_from_dmp_registers(registers(1500, 1000, 1000), position_metadata={
+        "04/11": meters, "04/18": meters, "04/19": closed_meters})
+    assert status.position == 50
+    assert status.open_position == status.closed_position == 1000
+    assert NiceBidiCalibrationController._has_encoder_calibration_data(status)
+    assert NiceBidiPositionController._raw_for_percent(status, 75) == 1250
