@@ -1138,31 +1138,42 @@ async def test_selected_feedback_becoming_unavailable_at_dispatch_prevents_start
     owner = await fixture_owner(hass, monkeypatch)
     original_send = owner.client.send_motor_action
     original_context = owner.motor_control._context
-    invalidate_after_context = False
+    original_position = owner.motor_control.position
+    dispatch_state = threading.local()
 
     def context(operation):
-        nonlocal invalidate_after_context
         original_context(operation)
-        if invalidate_after_context:
-            invalidate_after_context = False
-            owner.parameters.observe(owner.parameters.address(4, 0x11, index=0), b"\x00\xff\xff")
+        if getattr(dispatch_state, "dispatching", False):
+            dispatch_state.unavailable = True
+
+    def position(motor):
+        # Inject precisely the selected lookup after the final context check.
+        # Concurrent feedback reads cannot consume or repair this test sample.
+        if motor == 0 and getattr(dispatch_state, "unavailable", False):
+            dispatch_state.unavailable = False
+            return None
+        return original_position(motor)
 
     def send(motor, direction, *, before_dispatch=None, on_dispatch=None):
         def dispatched():
-            nonlocal invalidate_after_context
-            invalidate_after_context = direction != "stop"
-            if on_dispatch is not None:
-                on_dispatch()
+            dispatch_state.dispatching = direction != "stop"
+            try:
+                if on_dispatch is not None:
+                    on_dispatch()
+            finally:
+                dispatch_state.dispatching = False
+                dispatch_state.unavailable = False
 
         return original_send(motor, direction, before_dispatch=before_dispatch, on_dispatch=dispatched)
 
     monkeypatch.setattr(owner.motor_control, "_context", context)
+    monkeypatch.setattr(owner.motor_control, "position", position)
     monkeypatch.setattr(owner.client, "send_motor_action", send)
     try:
         with pytest.raises(HomeAssistantError) as error:
             await owner.motor_control.async_move(0, 100)
         assert not owner.client.motor_calls
         assert "unavailable before dispatch" in str(error.value)
-        assert owner.motor_control.last_reason in {"movement_error", "feedback_error"}
+        assert owner.motor_control.last_reason == "movement_error"
     finally:
         await owner.async_shutdown()
