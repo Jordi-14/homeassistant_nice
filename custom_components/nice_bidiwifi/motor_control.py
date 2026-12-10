@@ -338,8 +338,8 @@ class MotorControlRuntime:
             )
         if operation.limits:
             present = tuple(
-                (self.position(i).opened, self.position(i).closed)
-                if self.position(i)
+                (position.opened, position.closed)
+                if (position := self.position(i)) is not None
                 else None
                 for i in range(min(2, self.motor_count))
             )
@@ -597,10 +597,18 @@ class MotorControlRuntime:
                             raise NiceParameterError(
                                 "Motor command or feedback expired before dispatch"
                             )
+                        best_position = operation.best_position
                         position = self.position(operation.motor)
-                        if position is not None and self._reached(
-                            operation, position.measured_percent
-                        ):
+                        if position is None or best_position is None:
+                            raise NiceParameterError(
+                                "Motor feedback is unavailable before dispatch"
+                            )
+                        progress = position.measured_percent - best_position
+                        if operation.direction == "close":
+                            progress = -progress
+                        if progress < -0.5:
+                            raise NiceParameterError("Motor reversed before dispatch")
+                        if self._reached(operation, position.measured_percent):
                             raise _TargetReached(
                                 "The measured motor target is already reached"
                             )

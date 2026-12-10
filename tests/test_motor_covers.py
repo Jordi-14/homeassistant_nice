@@ -733,6 +733,23 @@ async def test_unexpected_peer_motion_or_reversal_stops_individual_control(
     hass, monkeypatch, kind
 ):
     owner = await fixture_owner(hass, monkeypatch)
+    first_fault_pulse_count = []
+    observe = owner.parameters.observe
+
+    def record_fault(address, raw, **kwargs):
+        result = observe(address, raw, **kwargs)
+        watched_motor = 0 if kind == "reverse" else 1
+        if (
+            owner.motor_control.active
+            and address.parameter == 0x11
+            and address.index == watched_motor
+            and result.raw_value < (500 if kind == "reverse" else 1000)
+            and not first_fault_pulse_count
+        ):
+            first_fault_pulse_count.append(len(owner.client.motor_calls))
+        return result
+
+    monkeypatch.setattr(owner.parameters, "observe", record_fault)
     if kind == "reverse":
         owner.client.positions[0] = 500
         owner.client.step = -10
@@ -749,8 +766,16 @@ async def test_unexpected_peer_motion_or_reversal_stops_individual_control(
         except HomeAssistantError:
             pass  # The feedback fault can arrive before the first ACK is published.
         await finished(owner)
-        assert owner.client.motor_calls == [(0, "open"), (0, "stop")]
-        assert owner.motor_control.last_reason == "feedback_error"
+        assert owner.client.motor_calls[0] == (0, "open")
+        assert owner.client.motor_calls[-1] == (0, "stop")
+        assert first_fault_pulse_count
+        # Keepalives can precede the first fresh fault observation. Once it is
+        # known, neither the feedback loop nor dispatch may restart movement.
+        assert all(
+            call == (0, "stop")
+            for call in owner.client.motor_calls[first_fault_pulse_count[0]:]
+        )
+        assert owner.motor_control.last_reason in {"feedback_error", "movement_error"}
     finally:
         await owner.async_shutdown()
 
@@ -1045,4 +1070,99 @@ async def test_pre_movement_telemetry_cannot_overwrite_feedback_after_motor_stop
     finally:
         release.set()
         await asyncio.gather(old_poll, return_exceptions=True)
+        await owner.async_shutdown()
+
+
+@pytest.mark.parametrize("target", [100, 0])
+async def test_reversal_snapshot_blocks_keepalive_while_peer_read_is_pending(hass, monkeypatch, target):
+    owner = await fixture_owner(hass, monkeypatch)
+    owner.client.positions[0] = 500
+    owner.client.step = -10
+    selected_observed = threading.Event()
+    peer_blocked = threading.Event()
+    release_peer = threading.Event()
+    allow_keepalive = threading.Event()
+    pulse_count_at_reversal = []
+    observe = owner.parameters.observe
+
+    def record_selected(address, raw, **kwargs):
+        result = observe(address, raw, **kwargs)
+        if (
+            owner.motor_control.active
+            and address.parameter == 0x11
+            and address.index == 0
+            and (result.raw_value < 500 if target == 100 else result.raw_value > 500)
+            and not selected_observed.is_set()
+        ):
+            pulse_count_at_reversal.append(len(owner.client.motor_calls))
+            selected_observed.set()
+        return result
+
+    def block_peer(parameter, index):
+        if parameter == 0x11 and index == 1 and selected_observed.is_set():
+            peer_blocked.set()
+            assert release_peer.wait(2)
+
+    def hold_keepalive(motor, direction):
+        if direction != "stop" and owner.motor_control.active:
+            assert allow_keepalive.wait(2)
+
+    monkeypatch.setattr(owner.parameters, "observe", record_selected)
+    owner.client.before_read = block_peer
+    owner.client.before_send = hold_keepalive
+    try:
+        try:
+            await owner.motor_control.async_move(0, target)
+        except HomeAssistantError:
+            pass  # Dispatch can reject the reversal before the first ACK wakes the caller.
+        await until(peer_blocked.is_set)
+        allow_keepalive.set()
+        await until(lambda: (0, "stop") in owner.client.motor_calls)
+        assert owner.motor_control.busy  # The feedback batch is still blocked.
+        assert pulse_count_at_reversal
+        assert all(
+            call == (0, "stop")
+            for call in owner.client.motor_calls[pulse_count_at_reversal[0]:]
+        )
+        release_peer.set()
+        await finished(owner)
+        assert owner.motor_control.last_reason == "movement_error"
+        assert owner.motor_control.last_error == "NiceParameterError"
+    finally:
+        allow_keepalive.set()
+        release_peer.set()
+        await owner.async_shutdown()
+
+
+async def test_selected_feedback_becoming_unavailable_at_dispatch_prevents_start(hass, monkeypatch):
+    owner = await fixture_owner(hass, monkeypatch)
+    original_send = owner.client.send_motor_action
+    original_context = owner.motor_control._context
+    invalidate_after_context = False
+
+    def context(operation):
+        nonlocal invalidate_after_context
+        original_context(operation)
+        if invalidate_after_context:
+            invalidate_after_context = False
+            owner.parameters.observe(owner.parameters.address(4, 0x11, index=0), b"\x00\xff\xff")
+
+    def send(motor, direction, *, before_dispatch=None, on_dispatch=None):
+        def dispatched():
+            nonlocal invalidate_after_context
+            invalidate_after_context = direction != "stop"
+            if on_dispatch is not None:
+                on_dispatch()
+
+        return original_send(motor, direction, before_dispatch=before_dispatch, on_dispatch=dispatched)
+
+    monkeypatch.setattr(owner.motor_control, "_context", context)
+    monkeypatch.setattr(owner.client, "send_motor_action", send)
+    try:
+        with pytest.raises(HomeAssistantError) as error:
+            await owner.motor_control.async_move(0, 100)
+        assert not owner.client.motor_calls
+        assert "unavailable before dispatch" in str(error.value)
+        assert owner.motor_control.last_reason in {"movement_error", "feedback_error"}
+    finally:
         await owner.async_shutdown()
