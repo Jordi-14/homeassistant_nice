@@ -306,7 +306,16 @@ async def test_motor_progress_timer_starts_on_transmission_not_during_queued_pre
 async def test_supported_indexed_feedback_layouts_are_capabilities_not_model_restrictions(
     hass, monkeypatch, width
 ):
+    from custom_components.nice_bidiwifi import motor_control
+
     owner = await fixture_owner(hass, monkeypatch)
+    # This exercises indexed decoding, not short watchdog deadlines. Reach the
+    # target in one pulse and leave scheduling headroom on instrumented hosts.
+    owner.client.step = 500
+    monkeypatch.setattr(motor_control, "HEARTBEAT_SECONDS", 10.0)
+    monkeypatch.setattr(motor_control, "FEEDBACK_MAX_AGE", 60.0)
+    monkeypatch.setattr(motor_control, "PROGRESS_TIMEOUT", 60.0)
+    monkeypatch.setattr(motor_control, "MAX_TRAVEL_SECONDS", 60.0)
     original = owner.client.read_dmp_indexed
 
     def read(group, parameter, index, **kwargs):
