@@ -102,6 +102,32 @@ Where:
 This is the best source. It supports real intermediate position, raw endpoint
 bounds, calibrated stop correction, and reliable final-position checks.
 
+### Position interpretation and endpoint confirmation
+
+When controller INFO is available, the main cover decodes each scalar coordinate
+with its own format, byte order, units and scale. Current, opening and closing
+coordinates must be comparable. Incomplete or incompatible metadata does not
+produce a percentage by mixing raw numbers. Original raw readings remain in
+diagnostics. Target thresholds use endpoints converted into the current-position
+register's units, so display and percentage positioning use the same conversion.
+
+A current position outside the reported travel endpoints is unavailable rather
+than clamped to 0% or 100%. This also clears the old animated/held percentage;
+a subsequent valid reading restores reporting. If this happens during a
+percentage movement or calibration, the integration requests Stop and ends that
+operation rather than continuing with an unreliable position. Calibration requires a controller
+open/closed state to confirm full travel. A calculated percentage alone cannot
+confirm an endpoint or hide a disagreement between the readings and limits.
+
+After Stop, fresh measured position is retained even while a short-lived stale
+movement state is masked. An estimated stopping target does not override that
+measurement. A reading captured before Stop is not fresh stopping evidence.
+
+This calibration measures percentage stopping accuracy. It does not replace the
+controller's own travel-limit learning, freeze controller limits, or start a
+manufacturer relearning procedure. Safety interruptions still end calibration;
+there is no automatic retry after a photocell reversal.
+
 ### Live Percent
 
 Some CU_WIFI devices do not answer the normal DMP encoder reads, but expose NHK

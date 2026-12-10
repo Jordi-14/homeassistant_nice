@@ -158,6 +158,9 @@ class ObservationStore:
             fresh.add(name)
             if name == "position" and self._values[name].source == "dmp_encoder":
                 for marker in (
+                    "Position/Invalid",
+                    "Position/OpenInCurrentUnits",
+                    "Position/ClosedInCurrentUnits",
                     "NHK/T4CalibratedPosition",
                     "NHK/T4EncoderPosition",
                     "NHK/T4InstantPosition",

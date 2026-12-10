@@ -115,6 +115,14 @@ class MotorCover(NiceCoordinatorEntity, CoverEntity):
     def _handle_coordinator_update(self):
         position = self.position
         if position is not None:
+            stop_at = self.coordinator.motor_control.last_stop_at.get(
+                self.motor, float("-inf")
+            )
+            if self._previous is not None and self._previous.captured <= stop_at:
+                # The first fresh sample after Stop establishes the actual
+                # stopped position. Its delta can be overshoot, not new motion.
+                self._previous = None
+                self._observed_direction = None
             if (
                 self._previous is not None
                 and position.captured > self._previous.captured
@@ -125,7 +133,7 @@ class MotorCover(NiceCoordinatorEntity, CoverEntity):
                 )
             if position.percent in (0, 100):
                 self._observed_direction = None
-            self._previous = position
+            self._previous = position if position.captured > stop_at else None
         else:
             self._observed_direction = None
         operation = self.coordinator.motor_control.current

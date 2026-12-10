@@ -548,6 +548,7 @@ class NiceEventController(RuntimeController):
             registers["NHK/DoorStatus"] = event.raw_state
         if event.position is not None:
             updates["position"] = event.position
+            registers.pop("Position/Invalid", None)
             registers.pop("NHK/T4CalibratedPosition", None)
             registers.pop("NHK/T4EncoderPosition", None)
             registers.pop("NHK/T4InstantPositionRaw", None)

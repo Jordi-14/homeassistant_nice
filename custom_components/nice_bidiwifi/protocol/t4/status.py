@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from ...errors import NiceParameterError
 from ...models.status import NiceStatus
+from .info import DmpInfo
+from .values import ParameterCodec
 from .bluebus import decode_bluebus_devices
 from .dmp import (
     DmpResponse,
@@ -179,20 +182,65 @@ def _receiver_type(code: int | None) -> str | None:
 
 def status_from_dmp_registers(
     registers: dict[str, DmpResponse],
+    *,
+    position_metadata: dict[str, DmpInfo | None] | None = None,
+    transformation_ratio: int | None = None,
 ) -> NiceStatus:
     """Build normalized status from parsed controller and OXI registers."""
     state = status_from_register(registers.get("04/01"))
     current = dmp_uint(registers.get("04/11"))
     opened = dmp_uint(registers.get("04/18"))
     closed = dmp_uint(registers.get("04/19"))
+    coordinate_registers = {}
+    coordinates = [current, opened, closed]
+    if position_metadata:
+        decoded = []
+        raw_coordinates = []
+        units = []
+        for key in ("04/11", "04/18", "04/19"):
+            info = position_metadata.get(key)
+            if info is None or info.indexed:
+                decoded.append(None)
+                raw_coordinates.append(None)
+                continue
+            codec = ParameterCodec(info, transformation_ratio=transformation_ratio)
+            raw, _value = codec.decode(dmp_bytes(registers.get(key)))
+            raw_coordinates.append(raw)
+            units.append(codec.unit)
+            if (not codec.numeric or codec.kind != "number" or raw is None
+                    or info.minimum is not None and raw < info.minimum
+                    or info.maximum is not None and raw > info.maximum):
+                decoded.append(None)
+                continue
+            try:
+                decoded.append(float(codec.engineering(raw)))
+            except NiceParameterError:
+                decoded.append(None)
+        current, opened, closed = raw_coordinates
+        coordinates = decoded if len(set(units)) == 1 else [None] * 3
+        if all(value is not None for value in coordinates):
+            factor = float(ParameterCodec(position_metadata["04/11"], transformation_ratio=transformation_ratio).factor)
+            if factor:
+                coordinate_registers = {
+                    "Position/OpenInCurrentUnits": str(coordinates[1] / factor),
+                    "Position/ClosedInCurrentUnits": str(coordinates[2] / factor),
+                }
+    invalid_reason = (
+        "coordinate_metadata_incompatible"
+        if position_metadata
+        and any(dmp_bytes(registers.get(key)) for key in ("04/11", "04/18", "04/19"))
+        and any(value is None for value in coordinates)
+        else None
+    )
     position: float | None = None
-    if (
-        current is not None
-        and opened is not None
-        and closed is not None
-        and opened != closed
-    ):
-        position = max(0.0, min(100.0, ((current - closed) / (opened - closed)) * 100))
+    if all(value is not None for value in coordinates):
+        current_value, open_value, closed_value = coordinates
+        if open_value != closed_value:
+            measured = (current_value - closed_value) / (open_value - closed_value) * 100
+            if 0 <= measured <= 100:
+                position = measured
+            else:
+                invalid_reason = "outside_reported_endpoints"
 
     diagnostics_io = dmp_bytes(registers.get("04/D1"))
     io_byte = (
@@ -220,7 +268,7 @@ def status_from_dmp_registers(
     )
     return NiceStatus(
         observed_fields=fields_for_registers(registers),
-        fresh_registers=frozenset(registers),
+        fresh_registers=frozenset(registers) | frozenset(coordinate_registers) | (frozenset({"Position/Invalid"}) if invalid_reason else frozenset()),
         **values,
         state=state,
         position=round(position, 1) if position is not None else None,
@@ -230,7 +278,7 @@ def status_from_dmp_registers(
         registers={
             key: value.value.hex(" ") if value.value is not None else ""
             for key, value in registers.items()
-        },
+        } | coordinate_registers | ({"Position/Invalid": invalid_reason} if invalid_reason else {}),
         limit_open=bool(io_byte & 0x01) if io_byte is not None else None,
         limit_closed=bool(io_byte & 0x02) if io_byte is not None else None,
         diagnostics_io_byte=io_byte,

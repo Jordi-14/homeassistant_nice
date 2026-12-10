@@ -1511,7 +1511,15 @@ class NiceBidiClient:
             else parsed
             for key, parsed in registers.items()
         }
-        status = status_from_dmp_registers(scalar_registers)
+        position_metadata = {
+            f"04/{p:02X}": self.parameters.info_for(self.parameters.address(4, p))
+            for p in (0x11, 0x18, 0x19)
+        }
+        status = status_from_dmp_registers(
+            scalar_registers,
+            position_metadata=position_metadata if any(position_metadata.values()) else None,
+            transformation_ratio=self.parameters.position_ratio(),
+        )
         values = {}
         for key, parsed in registers.items():
             if "@" in key:

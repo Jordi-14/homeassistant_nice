@@ -17,7 +17,6 @@ from homeassistant.helpers.storage import Store
 
 from .calibration_constants import (
     CALIBRATION_COMMAND_PAUSE_SECONDS,
-    CALIBRATION_ENDPOINT_TOLERANCE,
     CALIBRATION_MAX_ATTEMPTS,
     CALIBRATION_MOVEMENT_TIMEOUT_SECONDS,
     CALIBRATION_OUTLIER_ERROR_PERCENT,
@@ -2130,6 +2129,9 @@ class NiceBidiCalibrationController(RuntimeController["NiceBidiDataUpdateCoordin
         status = self._coordinator.position_controller._normalize_status_for_display(self._coordinator.position_controller._apply_recent_stop_status_hint(status))
         self._coordinator._store_successful_status(status)
         self._coordinator.async_set_updated_data(status)
+        if "Position/Invalid" in status.registers and self.calibration_state == CALIBRATION_STATE_RUNNING:
+            await self._coordinator._async_send_action("stop", refresh=False, simulate=False)
+            raise HomeAssistantError("Position calibration stopped because position readings are inconsistent")
         return status
 
     def _read_motion_status(self) -> NiceBidiStatus:
@@ -2565,24 +2567,19 @@ class NiceBidiCalibrationController(RuntimeController["NiceBidiDataUpdateCoordin
             and status.closed_position is not None
             and status.open_position is not None
             and status.closed_position != status.open_position
+            and "Position/Invalid" not in status.registers
+            and "NHK/T4CalibratedPosition" not in status.registers
+            and (
+                status.fresh_registers is None
+                or {"04/11", "04/18", "04/19"}.issubset(status.fresh_registers)
+            )
         )
 
     @staticmethod
     def _is_at_endpoint(status: NiceBidiStatus, action: str) -> bool:
         """Return true when status is at the requested endpoint."""
-        if action == "open":
-            open_by_position = (
-                not status.is_moving
-                and status.position is not None
-                and status.position >= 100.0 - CALIBRATION_ENDPOINT_TOLERANCE
-            )
-            return status.state == STATE_OPEN or open_by_position
-        closed_by_position = (
-            not status.is_moving
-            and status.position is not None
-            and status.position <= CALIBRATION_ENDPOINT_TOLERANCE
-        )
-        return status.state == STATE_CLOSED or closed_by_position
+        # A normalized/clamped percentage is not independent endpoint evidence.
+        return status.state == (STATE_OPEN if action == "open" else STATE_CLOSED)
 
     @property
     def calibration_quality(self) -> str | None:

@@ -609,7 +609,6 @@ async def test_stale_feedback_queues_stop_before_a_blocked_read_finishes(
 ):
     owner = await fixture_owner(hass, monkeypatch)
     owner.client.step = 10
-    monkeypatch.setattr(motor_control, "FEEDBACK_MAX_AGE", 0.08)
     blocked = threading.Event()
     release = threading.Event()
 
@@ -621,6 +620,9 @@ async def test_stale_feedback_queues_stop_before_a_blocked_read_finishes(
     owner.client.before_read = read
     try:
         await owner.motor_control.async_move(0, 100)
+        # Exercise stale feedback after dispatch, without racing the startup
+        # command against an artificial 80 ms deadline on a busy test host.
+        monkeypatch.setattr(motor_control, "FEEDBACK_MAX_AGE", 0.08)
         await until(blocked.is_set)
         await until(
             lambda: any(
@@ -893,9 +895,13 @@ async def test_motor_cover_exits_opening_state_when_intermediate_target_is_stopp
     try:
         await entity.async_set_cover_position(position=50)
         await finished(owner)
+        await owner.configuration.async_refresh_parameter("ctrl_position_current")
         await flush(owner)
         assert hass.states.get(entity.entity_id).state == "open"
-        assert entity.current_cover_position == 50
+        # A sampled controller can cross the target between replies. Display
+        # the actual final reading rather than forcing the requested percent.
+        assert entity.current_cover_position == round(owner.client.positions[0] / 10)
+        assert entity.current_cover_position >= 50
         assert not entity.is_opening and not entity.is_closing
     finally:
         await hass.data["cover"].async_remove_entity(entity.entity_id)
@@ -983,4 +989,60 @@ async def test_fresh_unreviewed_motor_count_cannot_inherit_a_cached_two_motor_po
             await owner.motor_control.async_move(0, 100)
         assert not owner.client.motor_calls
     finally:
+        await owner.async_shutdown()
+
+
+async def test_measured_overshoot_is_reported_as_stopped_position_not_requested_target(
+    hass, monkeypatch
+):
+    owner = await fixture_owner(hass, monkeypatch)
+    owner.client.step = 750
+    monkeypatch.setattr(motor_control, "HEARTBEAT_SECONDS", 0.5)
+    monkeypatch.setattr(owner.configuration, "watch", lambda key: lambda: None)
+    entity = MotorCover(owner, owner.config_entry, 0)
+    await add_entity(hass, entity, "cover")
+    try:
+        await entity.async_set_cover_position(position=50)
+        await finished(owner)
+        await owner.configuration.async_refresh_parameter("ctrl_position_current")
+        await flush(owner)
+        assert entity.current_cover_position == 75
+        assert hass.states.get(entity.entity_id).state == "open"
+        assert not entity.is_opening and not entity.is_closing
+        assert owner.client.motor_calls == [(0, "open"), (0, "stop")]
+    finally:
+        await hass.data["cover"].async_remove_entity(entity.entity_id)
+        await owner.async_shutdown()
+
+
+async def test_pre_movement_telemetry_cannot_overwrite_feedback_after_motor_stop(
+    hass, monkeypatch
+):
+    owner = await fixture_owner(hass, monkeypatch)
+    original = owner.client.read_dmp_indexed
+    entered, release = threading.Event(), threading.Event()
+
+    def delayed(group, parameter, index, **kwargs):
+        raw = original(group, parameter, index, **kwargs)
+        if parameter == 0x11 and index == 0 and kwargs.get("background"):
+            entered.set()
+            assert release.wait(3)
+        return raw
+
+    owner.client.read_dmp_indexed = delayed
+    old_poll = asyncio.create_task(
+        owner.configuration.async_refresh_parameter("ctrl_position_current")
+    )
+    try:
+        await until(entered.is_set)
+        await owner.motor_control.async_move(0, 50)
+        await finished(owner)
+        actual = owner.motor_control.position(0).raw
+        assert actual >= 500
+        release.set()
+        await old_poll
+        assert owner.motor_control.position(0).raw == actual
+    finally:
+        release.set()
+        await asyncio.gather(old_poll, return_exceptions=True)
         await owner.async_shutdown()

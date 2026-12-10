@@ -268,6 +268,9 @@ async def test_motor_progress_timer_starts_on_transmission_not_during_queued_pre
 
     owner = await fixture_owner(hass, monkeypatch)
     monkeypatch.setattr(motor_control, "PROGRESS_TIMEOUT", 0.12)
+    # The test isolates the progress timer, not command-queue expiration.
+    monkeypatch.setattr(motor_control, "HEARTBEAT_SECONDS", 0.5)
+    monkeypatch.setattr(motor_control, "FEEDBACK_MAX_AGE", 5.0)
     entered = threading.Event()
     release = threading.Event()
 
@@ -288,7 +291,7 @@ async def test_motor_progress_timer_starts_on_transmission_not_during_queued_pre
         assert not owner.client.motor_calls
         # This assertion exercises preparation only. Restore the normal test
         # budget before motion so CPU scheduling does not become a stall test.
-        monkeypatch.setattr(motor_control, "PROGRESS_TIMEOUT", 0.5)
+        monkeypatch.setattr(motor_control, "PROGRESS_TIMEOUT", 3.0)
         release.set()
         await request
         await finished(owner)

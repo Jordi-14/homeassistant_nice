@@ -79,6 +79,8 @@ class MotorControlRuntime:
         self.last_reason = None
         self.last_stop = None
         self.unconfirmed_stops = set()
+        self.feedback_epoch = 0
+        self.last_stop_at = {}
         self._request_lock = asyncio.Lock()
         self._pending_stops = 0
         self._stops_done = asyncio.Event()
@@ -516,7 +518,11 @@ class MotorControlRuntime:
             if not task.cancelled():
                 task.exception()
             raise asyncio.CancelledError
-        return task.result()
+        result = task.result()
+        if direction == "stop" and str(result.acknowledgement) == "accepted":
+            self.last_stop_at[motor] = time.monotonic()
+            self.feedback_epoch += 1
+        return result
 
     async def _watchdog(self, operation):
         while not operation.cancelled.is_set():
@@ -620,6 +626,7 @@ class MotorControlRuntime:
                     guard()
                     now = time.monotonic()
                     if not operation.transmitted:
+                        self.feedback_epoch += 1
                         operation.started_at = now
                         operation.last_progress = now
                     operation.transmitted = True

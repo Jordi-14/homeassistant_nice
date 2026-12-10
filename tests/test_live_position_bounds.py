@@ -73,13 +73,16 @@ async def test_live_encoder_reading_and_next_poll_agree(hass, profile) -> None:
 
 @pytest.mark.parametrize(
     ("closed", "opened", "raw", "expected"),
-    [(1000, 5000, 3000, 50.0), (5000, 1000, 3000, 50.0), (1000, 5000, 0, 0.0), (1000, 5000, 6000, 100.0)],
+    [(1000, 5000, 3000, 50.0), (5000, 1000, 3000, 50.0), (1000, 5000, 0, None), (1000, 5000, 6000, None)],
 )
 async def test_raw_encoder_bounds_support_offset_reverse_and_clamping(hass, closed, opened, raw, expected) -> None:
     coordinator = _coordinator(hass, closed=closed, opened=opened)
     coordinator.event_controller._handle_raw_frame(_raw_event(raw))
     assert coordinator.data.position == expected
-    assert coordinator.latest_event.position == expected
+    if expected is None:
+        assert coordinator.display_position is None
+    if expected is not None:
+        assert coordinator.latest_event.position == expected
     await coordinator.async_shutdown()
 
 

@@ -318,6 +318,10 @@ class ControllerConfiguration:
         if owner.observations.closed:
             raise NiceParameterError("Integration is shutting down")
         telemetry = key == "ctrl_position_current"
+        motor_control = getattr(owner, "motor_control", None)
+        if telemetry and motor_control is not None and motor_control.active:
+            return  # The movement owner publishes its own current feedback.
+        motor_epoch = motor_control.feedback_epoch if telemetry and motor_control is not None else None
         if (
             owner.reported_moving and not telemetry
             or owner.calibration_controller.calibration_state == "running"
@@ -330,7 +334,9 @@ class ControllerConfiguration:
         def stale():
             self.sync_session()
             return (generation != self._generation or observation_generation != owner.observations.generation
-                    or epoch != getattr(owner.client, "reconnect_count", None) or owner.observations.closed)
+                    or epoch != getattr(owner.client, "reconnect_count", None) or owner.observations.closed
+                    or motor_epoch is not None and (
+                        motor_epoch != owner.motor_control.feedback_epoch or owner.motor_control.active))
         repository = owner.parameters
         info = repository.info_for(address)
         if info is None:

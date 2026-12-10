@@ -178,6 +178,7 @@ LIMITS_STORAGE_VERSION = 1
 # normal open positions vary by ~5 % (5024-5271); the fault left 39, 66 and 3018 (-42 %)
 LIMITS_DROP_RATIO = 0.75
 # Read-only registers shown with the scale from their INFO (electric lock, suction cup, starting torque time).
+POSITION_INFO_REGISTERS = ((0x04, 0x11), (0x04, 0x18), (0x04, 0x19))
 SCALED_REGISTERS = ((0x04, 0x5A), (0x04, 0x5C), (0x04, 0x91))
 # INFO of 04/D1 (installed inputs/outputs) and 04/D2 (available fields, percent scale)
 DIAGNOSTIC_INFO_REGISTERS = ((0x04, 0xD1), (0x04, 0xD2))
@@ -409,6 +410,9 @@ class NiceBidiDataUpdateCoordinator(
         or a missing reply the next poll tries again, at most SETTING_INFO_ATTEMPTS times.
         """
         targets = [
+            (self.register_info, f"{group:02X}/{parameter:02X}", group, parameter)
+            for group, parameter in POSITION_INFO_REGISTERS
+        ] + [
             (self.setting_info, setting.key, setting.group, setting.parameter)
             for setting in SETTINGS.values()
             if not setting.requires_menu_permission
@@ -738,7 +742,7 @@ class NiceBidiDataUpdateCoordinator(
         cached = self._extended_status_cache
         if cached is None:
             return status
-        registers = dict(cached.registers)
+        registers = {key: value for key, value in cached.registers.items() if not key.startswith("Position/")}
         registers.update(status.registers)
         values = {
             name: getattr(status if STATUS_FIELD_REGISTERS.get(name) in status.registers else cached, name)
