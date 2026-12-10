@@ -2289,8 +2289,7 @@ class NiceBidiCalibrationController(RuntimeController["NiceBidiDataUpdateCoordin
             source.mode = CALIBRATION_MODE_ENCODER
             return
 
-        scale = status.registers.get("NHK/T4InstantPositionScale")
-        raw = self._live_scalar_raw_from_status(status)
+        raw, scale = self._live_position_sample(status)
         if scale is not None and scale.startswith("raw") and raw is not None:
             if source.mode != CALIBRATION_MODE_LIVE_SCALAR:
                 self._reset_calibration_live_source(source, CALIBRATION_MODE_LIVE_SCALAR)
@@ -2468,15 +2467,33 @@ class NiceBidiCalibrationController(RuntimeController["NiceBidiDataUpdateCoordin
         }
 
     @staticmethod
+    def _live_position_sample(status: NiceBidiStatus) -> tuple[int | None, str | None]:
+        """Keep the newest raw quantity and its scale together for learning."""
+        pairs = (
+            ("NHK/T4LatestPositionRaw", "NHK/T4LatestPositionScale"),
+            ("NHK/T4UnverifiedPositionRaw", "NHK/T4UnverifiedPositionScale"),
+            ("NHK/T4InstantPositionRaw", "NHK/T4InstantPositionScale"),
+        )
+        for require_fresh in (True, False):
+            for raw_key, scale_key in pairs:
+                if require_fresh and status.fresh_registers is not None and raw_key not in status.fresh_registers:
+                    continue
+                raw = status.registers.get(raw_key)
+                if raw is None:
+                    if status.registers.get(scale_key) == "percent" and status.position is not None:
+                        return None, "percent"
+                    continue
+                try:
+                    value = int(raw)
+                except (TypeError, ValueError):
+                    continue
+                if 0 <= value <= 0xFFFF:
+                    return value, status.registers.get(scale_key)
+        return None, None
+
+    @staticmethod
     def _live_scalar_raw_from_status(status: NiceBidiStatus) -> int | None:
-        """Return a live T4 raw position from status registers."""
-        raw = status.registers.get("NHK/T4InstantPositionRaw")
-        if raw is None:
-            return None
-        try:
-            return int(raw)
-        except (TypeError, ValueError):
-            return None
+        return NiceBidiCalibrationController._live_position_sample(status)[0]
 
     def _calibration_raw_for_status(
         self,

@@ -29,8 +29,8 @@ from .client import (
 from .connection import CONNECTION_STATE_AUTH_FAILED, CONNECTION_STATE_FAILED
 from .const import DOMAIN, ERROR_UPDATE_INTERVAL, IDLE_UPDATE_INTERVAL, MOVING_UPDATE_INTERVAL
 from .controllers.base import RuntimeController
-from .protocol.t4.coordinates import interpret_coordinates, live_values_supported
-from .models.events import NiceEvent
+from .protocol.t4.coordinates import interpret_coordinates, live_values_supported, scalar_coordinate_metadata
+from .models.events import NiceEvent, NiceEventCategory
 from .models.position import NicePosition, resolve_position
 from .models.runtime_state import AnimationState, EstimatorState, PositionControlState
 from .movement_profile import MovementProfile, advance, speed_at
@@ -316,16 +316,22 @@ class NiceBidiPositionController(RuntimeController["NiceBidiDataUpdateCoordinato
         except (ValueError, TypeError):
             raw = None
         ignored = self._live_position_ignored_reason(reference)
-        if ignored is None and not self._live_reference_known(reference) and (raw is None or not 0 <= raw <= 7000):
-            ignored = "live_position_range_unknown"
+        if ignored is None and not self._live_reference_known(reference):
+            if registers.get("NHK/T4InstantPositionScale") == "raw_unverified":
+                ignored = "unverified_live_coordinate_format"
+            elif raw is None or not 0 <= raw <= 7000:
+                ignored = "live_position_range_unknown"
         fresh = set(status.fresh_registers if status.fresh_registers is not None else registers)
         observed = set(declared_fields(status))
         if ignored is not None:
             clean = {key: value for key, value in registers.items() if not is_position_sample_register(key)}
             clean["NHK/T4PositionIgnored"] = ignored
+            clean["NHK/T4UnverifiedPositionRaw"] = registers["NHK/T4InstantPositionRaw"]
+            clean["NHK/T4UnverifiedPositionScale"] = registers["NHK/T4InstantPositionScale"]
             return replace(status, position=None, registers=clean,
                            observed_fields=frozenset(observed - {"position"}),
-                           fresh_registers=frozenset(key for key in fresh if key in clean) | {"NHK/T4PositionIgnored"})
+                           fresh_registers=frozenset(key for key in fresh if key in clean) | {
+                               "NHK/T4PositionIgnored", "NHK/T4UnverifiedPositionRaw", "NHK/T4UnverifiedPositionScale"})
         normalized = self._normalize_live_scalar_status(reference)
         if normalized.position is not None or "Position/Invalid" in normalized.registers:
             observed.add("position")
@@ -392,11 +398,14 @@ class NiceBidiPositionController(RuntimeController["NiceBidiDataUpdateCoordinato
         normalized = self._normalize_live_scalar_value(event.t4_raw_position, status)
         if normalized is not None:
             return replace(event, position=normalized[0], position_error=None,
-                           position_ignored_reason=None)
+                           position_ignored_reason=None,
+                           category=NiceEventCategory.STATE_CHANGE if event.category is NiceEventCategory.UNKNOWN else event.category)
         if self._live_reference_known(status):
             return replace(event, position=None, position_error="live_position_not_comparable",
                            position_ignored_reason=None)
-        return event  # Legacy fallback only when no usable reference is known.
+        if event.position is None:
+            return replace(event, position_ignored_reason="unverified_live_coordinate_format")
+        return event  # Legacy fallback only for its previously observed raw format.
 
     @staticmethod
     def _usable_live_bounds(status: NiceBidiStatus) -> bool:
@@ -423,7 +432,9 @@ class NiceBidiPositionController(RuntimeController["NiceBidiDataUpdateCoordinato
         repository = self._coordinator.parameters
         metadata = {f"04/{p:02X}": repository.info_for(repository.address(4, p))
                     for p in (0x11, 0x18, 0x19)}
-        return metadata if any(metadata.values()) else None
+        if not any(metadata.values()):
+            return None
+        return scalar_coordinate_metadata(metadata) or metadata
 
     def _live_position_ignored_reason(self, status):
         if self._live_scalar_profile_bounds() is not None:
@@ -903,6 +914,8 @@ class NiceBidiPositionController(RuntimeController["NiceBidiDataUpdateCoordinato
         if target >= 100:
             await self._coordinator.async_send_action("open")
             return
+        if "NHK/T4UnverifiedPositionScale" in status.registers and not self._live_reference_known(status):
+            raise HomeAssistantError("Nice position source needs verified limits or a scalar calibration")
         if abs(current - target) <= POSITION_TARGET_TOLERANCE:
             if status.is_moving:
                 await self._coordinator.async_send_action("stop")
@@ -955,7 +968,9 @@ class NiceBidiPositionController(RuntimeController["NiceBidiDataUpdateCoordinato
                 await asyncio.sleep(POSITION_TARGET_POLL_SECONDS)
                 now = time.monotonic()
                 status = await self._coordinator.calibration_controller._async_read_motion_status()
-                if "Position/Invalid" in status.registers:
+                if "Position/Invalid" in status.registers or (
+                    status.position is None and "NHK/T4UnverifiedPositionScale" in status.registers
+                ):
                     await self._coordinator._async_send_action("stop")
                     _LOGGER.warning("Nice percentage movement stopped because position readings are inconsistent")
                     return

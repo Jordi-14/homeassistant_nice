@@ -11,6 +11,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from fractions import Fraction
+import math
 from threading import RLock
 import time
 
@@ -23,6 +24,7 @@ from .protocol.t4.info import DmpInfo, scaled_value
 from .protocol.t4.settings import SETTINGS_BY_REGISTER, TYPED_SETTINGS_BY_REGISTER, DmpSetting
 from .protocol.t4.motors import MAX_MOTOR_ELEMENTS, MOTOR_SETTINGS
 from .protocol.t4.values import ParameterCodec
+from .protocol.t4.coordinates import interpret_coordinates, scalar_coordinate_metadata
 from .write_policy import dmp_write_block_reason
 
 
@@ -347,29 +349,118 @@ class ParameterRepository:
         self, setting: DmpSetting, *, dynamic_max: int | None = None
     ) -> tuple[int, int]:
         low, high = setting.minimum, setting.maximum
-        if dynamic_max is not None:
-            high = min(high, dynamic_max)
         info = self.metadata(setting)
-        if setting.metadata_driven and info:
-            options = info.scalar_options or ()
-            if options and all(isinstance(v, int) for v in options):
-                return min(options), max(options)
-            if info.minimum is not None and info.maximum is not None:
-                return info.minimum, info.maximum
         if info:
             values = info.scalar_options or ()
             if values and all(isinstance(v, int) for v in values):
-                low, high = max(low, min(values)), min(high, max(values))
+                low, high = (
+                    (min(values), max(values)) if setting.metadata_driven
+                    else (max(low, min(values)), min(high, max(values)))
+                )
             else:
                 if info.minimum is not None:
-                    low = max(low, info.minimum)
+                    low = info.minimum if setting.metadata_driven else max(low, info.minimum)
                 if info.maximum is not None:
-                    high = min(high, info.maximum)
+                    high = info.maximum if setting.metadata_driven else min(high, info.maximum)
+        if dynamic_max is not None:
+            high = min(high, dynamic_max)
         if low > high:
             raise NiceParameterError(
                 "controller INFO contradicts the reviewed setting range"
             )
         return low, high
+
+    def _position_raw(self, parameter: int, fallback):
+        """Use the typed observation when present, preserving unavailable reads."""
+        base = self.address(4, parameter)
+        info = self.info_for(base)
+        if info is not None and info.indexed:
+            if info.array_size != 1:
+                return None
+            address = self.address(4, parameter, index=0)
+        else:
+            address = base
+        observation = self.observation_for(address)
+        return observation.raw_value if observation is not None else fallback
+
+    def partial_open_percent(self, parameter: int, status) -> float | None:
+        """Compare a partial target in its own units with the opening geometry."""
+        fields = {0x21: "partial_open_1_position", 0x22: "partial_open_2_position", 0x23: "partial_open_3_position"}
+        if parameter not in fields:
+            return None
+        raw = self._position_raw(parameter, getattr(status, fields[parameter]))
+        opened = self._position_raw(0x18, status.open_position)
+        closed = self._position_raw(0x19, status.closed_position)
+        metadata = {
+            "04/11": self.info_for(self.address(4, parameter)),
+            "04/18": self.info_for(self.address(4, 0x18)),
+            "04/19": self.info_for(self.address(4, 0x19)),
+        }
+        if any(metadata.values()):
+            metadata = scalar_coordinate_metadata(metadata)
+            if metadata is None:
+                return None
+        else:
+            metadata = None
+        coordinates = interpret_coordinates((raw, opened, closed), metadata, self.position_ratio())
+        if coordinates is None or not 0 <= coordinates.percent <= 100:
+            return None
+        return coordinates.percent
+
+    def _position_limit_in_setting_units(self, setting: DmpSetting, parameter: int, fallback):
+        raw = self._position_raw(parameter, fallback)
+        if raw is None:
+            return None
+        source = self.info_for(self.address(4, parameter))
+        target = self.metadata(setting)
+        if source is None and target is None:
+            if not isinstance(raw, int) or isinstance(raw, bool):
+                return None
+            return Fraction(raw)
+        metadata = scalar_coordinate_metadata({"04/11": source, "04/18": target, "04/19": target})
+        if metadata is None:
+            return None
+        source_codec = ParameterCodec(metadata["04/11"], transformation_ratio=self.position_ratio())
+        target_codec = ParameterCodec(metadata["04/18"], transformation_ratio=self.position_ratio())
+        if (not source_codec.numeric or source_codec.kind != "number"
+                or not target_codec.numeric or target_codec.kind != "number"
+                or source_codec.unit != target_codec.unit):
+            return None
+        try:
+            source_codec.validate_observation(raw)
+            factor = target_codec.factor
+            if factor <= 0:
+                return None
+            return source_codec.engineering(raw) / factor
+        except NiceParameterError:
+            return None
+
+    def dynamic_maximum(self, setting: DmpSetting, status) -> int | None:
+        """Express a legacy partial editor's physical cap in that editor's raw units."""
+        if not setting.dynamic_max_field or status is None:
+            return None
+        if setting.dynamic_max_field != "max_open_position":
+            raise NiceParameterError("Unverified dynamic setting limit")
+        candidates = []
+        maximum_raw = self._position_raw(0x12, status.max_open_position)
+        if maximum_raw is not None:
+            candidates.append((0x12, maximum_raw))
+        if status.open_position is not None:
+            candidates.append((0x18, status.open_position))
+        for parameter, fallback in candidates:
+            maximum = self._position_limit_in_setting_units(setting, parameter, fallback)
+            if maximum is None:
+                continue
+            # Reverse encoder axes put the larger raw value at the closed end.
+            closed = self._position_limit_in_setting_units(setting, 0x19, status.closed_position)
+            if closed is not None:
+                maximum = max(maximum, closed)
+            raw_maximum = math.floor(maximum)
+            self.limits(setting, dynamic_max=raw_maximum)
+            return raw_maximum
+        if candidates:
+            raise NiceParameterError("Controller position limit cannot be converted to this setting's units")
+        return None
 
     def position_ratio(self):
         if self._position_ratio is not None:
@@ -483,7 +574,12 @@ class ParameterRepository:
             raise NiceParameterError("Fresh controller menu permission is required for this motor setting")
         # Indexed elements use controller INFO, not the legacy scalar fallback limits.
         codec = ParameterCodec(info, transformation_ratio=self.position_ratio())
-        codec.validate(value)
+        if for_display:
+            if reason := codec.write_reason:
+                raise NiceParameterError(reason)
+            codec.validate_observation(value)
+        else:
+            codec.validate(value)
         address = self.address(setting.group, setting.parameter, index=index)
         if self.support_for(base, "info") is not SupportState.SUPPORTED:
             raise NiceParameterError("Motor metadata is not currently supported")
@@ -493,7 +589,7 @@ class ParameterRepository:
 
     def validate_motor_value(self, info: DmpInfo, value: int) -> None:
         """Reject sentinel/out-of-range peer readings before changing a vector."""
-        ParameterCodec(info, transformation_ratio=self.position_ratio()).validate(value)
+        ParameterCodec(info, transformation_ratio=self.position_ratio()).validate_observation(value)
 
     def diagnostics(self) -> dict:
         with self._lock:

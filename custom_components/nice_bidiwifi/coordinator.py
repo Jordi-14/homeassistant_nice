@@ -92,6 +92,7 @@ from .const import (
     MOVING_UPDATE_INTERVAL,
 )
 from .protocol.nhk.status import NHK_STATUS_FIELD_KEYS
+from .protocol.t4.io import decode_hardware_diagnostic
 from .errors import (
     DMP_STATUS_COMMAND_ONLY_ERROR_CODES,
     DMP_STATUS_NHK_FALLBACK_ERROR_CODES,
@@ -427,6 +428,8 @@ class NiceBidiDataUpdateCoordinator(
             cached = self.parameters.info_for(self.parameters.address(group, parameter))
             if cached is not None:
                 store[key] = cached
+                if (group, parameter) == (4, 0xD2):
+                    self._reinterpret_hardware_metadata()
                 continue
             try:
                 info = await self.hass.async_add_executor_job(
@@ -442,6 +445,8 @@ class NiceBidiDataUpdateCoordinator(
             if info is not None:
                 store[key] = info
                 self.parameters.record_info(self.parameters.address(group, parameter), info)
+                if (group, parameter) == (4, 0xD2):
+                    self._reinterpret_hardware_metadata()
         if self.controller_configuration is None:
             try:
                 self.controller_configuration = await self._async_read_controller_configuration()
@@ -455,6 +460,44 @@ class NiceBidiDataUpdateCoordinator(
         self._setting_info_attempts += 1
         if (loaded < len(targets) or self.controller_configuration is None) and self._setting_info_attempts < SETTING_INFO_ATTEMPTS:
             self._setting_info_task = None
+        self.async_update_listeners()
+
+    def _reinterpret_hardware_metadata(self) -> None:
+        """Apply new hardware descriptors to cached bytes, retaining capture/health."""
+        if self.observations.closed:
+            return
+        info = self.parameters.info_for(self.parameters.address(4, 0xD2))
+        if info is None:
+            return
+
+        def reinterpret(status):
+            if status is None or "04/D2" not in status.registers:
+                return status
+            try:
+                raw = bytes.fromhex(status.registers["04/D2"])
+            except ValueError:
+                return status
+            values = decode_hardware_diagnostic(raw, info, include_primary=True)
+            return replace(
+                status,
+                motor_temperature=values.get("motor_temperature") if values is not None else None,
+                service_voltage=values.get("service_voltage") if values is not None else None,
+            )
+
+        self._extended_status_cache = reinterpret(self._extended_status_cache)
+        current = self.data
+        projected = reinterpret(current)
+        if current is None or projected is current:
+            return
+        fields = {
+            "motor_temperature": projected.motor_temperature,
+            "service_voltage": projected.service_voltage,
+        }
+        if all(getattr(current, name) == value for name, value in fields.items()):
+            return
+        self.observations.seed(current)
+        # INFO is new interpretation, not a new successful measurement/read.
+        self.data = self.observations.reinterpret_fields(fields)
         self.async_update_listeners()
 
     @property
@@ -1046,9 +1089,7 @@ class NiceBidiDataUpdateCoordinator(
         if self.calibration_controller.calibration_state == CALIBRATION_STATE_RUNNING:
             raise NiceParameterError("configuration write blocked during calibration")
         self.parameters.setting_info = self.setting_info
-        dynamic_max = None
-        if setting.dynamic_max_field and self.data is not None:
-            dynamic_max = getattr(self.data, setting.dynamic_max_field) or self.data.open_position
+        dynamic_max = self.parameters.dynamic_maximum(setting, self.data)
         return self.parameters.prepare_write(setting, value, device=self.device_info, dynamic_max=dynamic_max)
 
     async def _async_execute_command(self, command: NiceCommand, operation, *, label="command") -> NiceCommandResult:
@@ -1171,17 +1212,12 @@ class NiceBidiDataUpdateCoordinator(
         status = self.data
         if status is None:
             return None
-        raw_by_action = {
-            DEP_ACTION_PARTIAL_OPEN_1: status.partial_open_1_position,
-            DEP_ACTION_PARTIAL_OPEN_2: status.partial_open_2_position,
-            DEP_ACTION_PARTIAL_OPEN_3: status.partial_open_3_position,
-        }
-        raw = raw_by_action.get(action)
-        if raw is None or status.closed_position is None or status.open_position is None:
-            return None
-        if status.closed_position == status.open_position:
-            return None
-        return self.position_controller._percent_for_raw(status, raw)
+        parameter = {
+            DEP_ACTION_PARTIAL_OPEN_1: 0x21,
+            DEP_ACTION_PARTIAL_OPEN_2: 0x22,
+            DEP_ACTION_PARTIAL_OPEN_3: 0x23,
+        }.get(action)
+        return self.parameters.partial_open_percent(parameter, status) if parameter is not None else None
 
     async def _async_write_dmp_register(
         self,

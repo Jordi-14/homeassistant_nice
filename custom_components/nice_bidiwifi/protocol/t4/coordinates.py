@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 import math
 
@@ -13,6 +13,26 @@ from .values import ParameterCodec
 
 POSITION_REGISTERS = ("04/11", "04/18", "04/19")
 PositionMetadata = Mapping[str, DmpInfo | None]
+
+
+def scalar_coordinate_metadata(metadata: PositionMetadata | None) -> dict[str, DmpInfo] | None:
+    """Project a confirmed single-element vector into the existing main cover.
+
+    This is a view for coordinate interpretation, never a change to the stored
+    INFO or the indexed request/response format. Multi-element vectors stay
+    distinct; no aggregate gate position is invented.
+    """
+    if metadata is None or any(metadata.get(key) is None for key in POSITION_REGISTERS):
+        return None
+    result = {}
+    for key in POSITION_REGISTERS:
+        info = metadata[key]
+        if info.indexed:
+            if info.array_size != 1 or info.index_size not in (1, 2, 3):
+                return None
+            info = replace(info, flags=(info.flags & 0x70) | 1, array_size=None, raw=None)
+        result[key] = info
+    return result
 
 
 @dataclass(frozen=True, slots=True)

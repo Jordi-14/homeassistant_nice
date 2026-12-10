@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from datetime import UTC, datetime
 import time
 from typing import Any
@@ -136,7 +136,7 @@ class ObservationStore:
             ):
                 return (
                     "t4_04_02"
-                    if status.registers.get("NHK/T4PayloadKind") == "04/02"
+                    if status.registers.get("NHK/T4StatePayloadKind", status.registers.get("NHK/T4PayloadKind")) == "04/02"
                     else "t4_04_40_motion"
                 )
             return "nhk_door_status" if "NHK/DoorStatus" in keys else "dmp_04_01"
@@ -276,6 +276,25 @@ class ObservationStore:
                 value, source, self.revision, now, stamp
             )
         return self._snapshot(set(values) - BOOKKEEPING, accepted_registers)
+
+    def reinterpret_fields(self, values: dict[str, int | None]) -> NiceStatus:
+        """Reinterpret existing primary hardware fields without inventing a capture."""
+        allowed = {"motor_temperature", "service_voltage"}
+        if set(values) - allowed:
+            raise ValueError("Only decoded primary hardware fields can be reinterpreted")
+        if self.closed:
+            return self.snapshot()
+        changed = {
+            name: value for name, value in values.items()
+            if name in self._values and self._values[name].value != value
+        }
+        if changed:
+            self.revision += 1
+            for name, value in changed.items():
+                self._values[name] = replace(
+                    self._values[name], value=value, revision=self.revision,
+                )
+        return self.snapshot()
 
     def diagnostics(self) -> dict:
         return {

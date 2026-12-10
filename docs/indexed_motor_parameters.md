@@ -63,6 +63,12 @@ encoder pulses are not converted into guessed opening angles.
 2. It rereads INFO, checks it against the control's displayed metadata, and reads
    every element of that parameter. Missing or incorrectly indexed values prevent
    the write.
+   Existing values are checked for a usable type, byte width, availability,
+   range and allowed choices. They are not required to match the editor's step:
+   Pro can save a captured encoder position such as 1001 even when its +/- input
+   increment is 24. Such a value remains readable and does not block editing
+   another motor. New values entered through HA still follow the advertised
+   input increment; peer values are never rounded or rewritten to fit it.
 3. Immediately before dispatch it repeats the guards and metadata validation.
    It sends one SET containing the chosen index and value.
 4. It reads the selected element back, then reads the other elements. Diagnostics
@@ -79,6 +85,27 @@ The old scalar force/position controls remain unavailable when INFO says the
 value is an array. This prevents a write without an index from targeting whichever
 element the controller previously selected. Motor values are kept out of the
 single-value cover/status fields.
+
+## Partial targets and raw compatibility bounds
+
+The main cover's partial-open animation compares each stored target through that
+field's own INFO, then compares it with the opening/closing coordinates in shared
+physical units. For example, a target of 500 at 1 cm per raw unit is halfway along
+an endpoint of 10000 at 0.1 cm per raw unit. The raw number 500 is not treated as
+500 current-position counts.
+
+The legacy partial-position number entities keep their existing IDs and integer
+service API. Their physical maximum is converted into the target field's raw
+units, rounded down to a representable upper bound, and intersected with the
+existing setting/INFO limits. Reversed axes retain the larger closed-end raw
+bound. A compatible open endpoint can supply the bound when maximum-opening
+metadata is unavailable. Known incompatible or incomplete units block that raw
+editor instead of borrowing another field's number. When no metadata is known,
+the existing raw-coordinate compatibility behavior is retained.
+
+A confirmed one-element indexed coordinate can supply the corresponding scalar
+value; multiple motor targets are not averaged into a whole-gate percentage.
+These conversions do not write controller parameters or change a stored profile.
 
 ## Testing the beta
 

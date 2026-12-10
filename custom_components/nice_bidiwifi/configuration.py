@@ -487,13 +487,13 @@ class ControllerConfiguration:
         except NiceParameterError as error:
             return blocked("unavailable", str(error), "controller.parameter_format")
         setting = definition.motor_setting if index is not None else definition.typed_setting if owner.controller_menu.enabled else definition.setting
+        dynamic_limit_error = None
         if setting is not None and not info.indexed:
-            dynamic_max = None
-            if setting.dynamic_max_field and owner.data is not None:
-                dynamic_max = (
-                    getattr(owner.data, setting.dynamic_max_field)
-                    or owner.data.open_position
-                )
+            try:
+                dynamic_max = repository.dynamic_maximum(setting, owner.data)
+            except NiceParameterError as error:
+                dynamic_max = None
+                dynamic_limit_error = str(error)
             try:
                 low, high = repository.limits(setting, dynamic_max=dynamic_max)
                 minimum, maximum = (
@@ -512,6 +512,8 @@ class ControllerConfiguration:
             if setting is None or setting.requires_menu_permission
             else None
         )
+        if reason is None and dynamic_limit_error is not None:
+            reason, gap = dynamic_limit_error, "controller.parameter_format"
         if info.indexed:
             reason, gap = "Indexed motor identity is not defined by the app", "controller.index_identity"
             if definition.symbol == "CTRL_POSITION_CURRENT" and index is not None:

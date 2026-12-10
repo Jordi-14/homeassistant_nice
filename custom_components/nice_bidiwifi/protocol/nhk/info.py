@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
+from datetime import UTC, datetime
 
 from ...errors import NiceProtocolError
 from ...models.device import NiceDeviceInfo, NiceServiceCapability
@@ -48,7 +49,7 @@ def _parse_capabilities(
     return tuple(capabilities)
 
 
-def parse_info_xml(info_xml: str, device_id: int = 1) -> NiceDeviceInfo:
+def parse_info_xml(info_xml: str, device_id: int = 1, *, observed_at: datetime | None = None) -> NiceDeviceInfo:
     """Parse INFO XML into static metadata and advertised capabilities."""
     try:
         root = ET.fromstring(info_xml)
@@ -82,6 +83,7 @@ def parse_info_xml(info_xml: str, device_id: int = 1) -> NiceDeviceInfo:
         device_product_detail=find_text(device, "ProdDTL"),
         interface_name=find_text(interface, "./Settings/Name"),
         interface_date=find_text(interface, "Date"),
+        interface_date_observed_at=(observed_at or datetime.now(UTC)).isoformat() if find_text(interface, "Date") is not None else None,
         interface_zone=find_text(interface, "Zone"),
         interface_dst=find_text(interface, "DST"),
         interface_commands=(

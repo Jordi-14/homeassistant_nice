@@ -71,7 +71,8 @@ def test_without_info_everything_is_shown_but_no_percent() -> None:
 def test_short_or_empty_replies() -> None:
     assert decode_io_diagnostic(bytes(5), D1_INFO) is None
     assert decode_io_diagnostic(b"\xff" * 14, D1_INFO) is None
-    assert decode_hardware_diagnostic(bytes(28), D2_INFO) is None  # all zero = no data
+    assert decode_hardware_diagnostic(bytes(28), None) is None
+    assert decode_hardware_diagnostic(bytes(28), D2_INFO)["work_time_left"] == 0
     assert decode_hardware_diagnostic(b"\x01", D2_INFO) is None
 
 

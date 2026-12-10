@@ -24,6 +24,7 @@ from .entities.factory import (
 )
 from .entity import NiceCoordinatorEntity
 from .entities.configuration import setup_configuration_controls
+from .errors import NiceParameterError
 from .protocol.t4.info import DmpInfo
 from .runtime import get_coordinator
 from .protocol.t4.settings import (
@@ -284,6 +285,10 @@ class NiceBidiNumber(NiceCoordinatorEntity, NumberEntity):
     def available(self) -> bool:
         """Return true if this config value is known."""
         status = self.coordinator.data
+        try:
+            self.coordinator.parameters.dynamic_maximum(self.entity_description.setting, status)
+        except NiceParameterError:
+            return False
         return (
             self.coordinator.last_update_success
             and status is not None
@@ -314,9 +319,16 @@ class NiceBidiNumber(NiceCoordinatorEntity, NumberEntity):
         dynamic_max_fn = self.entity_description.dynamic_max_fn
         status = self.coordinator.data
         if dynamic_max_fn is not None and status is not None:
-            dynamic_max = dynamic_max_fn(status)
+            try:
+                dynamic_max = (
+                    self.coordinator.parameters.dynamic_maximum(self.entity_description.setting, status)
+                    if self.entity_description.setting.dynamic_max_field
+                    else dynamic_max_fn(status)
+                )
+            except NiceParameterError:
+                dynamic_max = None  # The entity is unavailable until a coherent bound exists.
             if dynamic_max is not None:
-                high = dynamic_max
+                high = min(high, dynamic_max)
         info = self._info
         if info is None:
             return low, high

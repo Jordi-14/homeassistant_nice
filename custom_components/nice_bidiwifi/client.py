@@ -30,9 +30,10 @@ from .errors import (
 )
 from .models.commands import CommandAcknowledgement, CommandReceipt
 from .session_state import SessionState
-from .protocol.nhk.access import parse_pairings, validate_user_change, user_change_body, parse_response
+from .protocol.nhk.access import parse_pairings, validate_user_change, user_change_body, user_metadata_preserved, parse_response
 from .parameters import ParameterRepository, PreparedParameterWrite, SupportState
 from .protocol.t4.values import ParameterCodec
+from .protocol.t4.coordinates import scalar_coordinate_metadata
 from .models.credentials import NiceCredentials as NiceBidiCredentials
 from .models.administration import (
     NiceGroupSnapshot,
@@ -828,6 +829,8 @@ class NiceBidiClient:
             current = verified.principal(*target.identity)
             if current is None or current.role is not role:
                 raise NiceBidiConnectionError("Access mutation was acknowledged but readback did not confirm it")
+            if not user_metadata_preserved(target, current):
+                raise NiceBidiConnectionError("Access mutation was acknowledged but readback changed user metadata")
             return verified
         return self._run_command_once(execute,before_dispatch=before_dispatch)
 
@@ -1494,32 +1497,58 @@ class NiceBidiClient:
             if identity not in covered:
                 reads.append((*identity, False))
                 covered.add(identity)
-        for target, group, parameter, required in reads:
-            if preemptible and self._should_yield is not None and self._should_yield():
-                raise NiceReadPreemptedError("status read yielded to a pending command")
-            self._read_dmp_register_locked(registers, *target, group, parameter, required=required)
-        # A per-motor vector is not one combined gate position or scalar setting.
-        # Retain the poll's field identities so fresh nulls replace old scalar data.
-        motor_coordinates = any(
-            (info := self.parameters.info_for(self.parameters.address(4, p))) is not None and info.indexed
-            for p in (0x12, 0x13, 0x18, 0x19)
-        )
-        scalar_registers = {
-            key: replace(parsed, value=None)
-            if (motor_coordinates and key in {"04/11", "04/18", "04/19"})
-            or (info := self.parameters.info_for(self.parameters.address(parsed.group, parsed.parameter))) is not None and info.indexed
-            else parsed
-            for key, parsed in registers.items()
-        }
         position_metadata = {
             f"04/{p:02X}": self.parameters.info_for(self.parameters.address(4, p))
             for p in (0x11, 0x18, 0x19)
         }
+        projected_metadata = scalar_coordinate_metadata(position_metadata)
+        single_indexed = projected_metadata is not None and any(
+            info is not None and info.indexed for info in position_metadata.values()
+        )
+        indexed_coordinates = any(info is not None and info.indexed for info in position_metadata.values()) or (
+            projected_metadata is None and any(
+                (info := self.parameters.info_for(self.parameters.address(4, p))) is not None and info.indexed
+                for p in (0x12, 0x13)
+            )
+        )
+        for target, group, parameter, required in reads:
+            if preemptible and self._should_yield is not None and self._should_yield():
+                raise NiceReadPreemptedError("status read yielded to a pending command")
+            info = position_metadata.get(f"{group:02X}/{parameter:02X}") if target == CONTROLLER_TARGET.as_tuple() else None
+            if single_indexed and info is not None and info.indexed and group == 4 and parameter in (0x11, 0x18, 0x19):
+                raw = self._read_dmp_indexed_locked(group, parameter, 0, preemptible=preemptible)
+                value = None
+                if raw is not None and len(raw) > info.index_size and int.from_bytes(raw[:info.index_size], "big") == 0:
+                    value = raw[info.index_size:]
+                registers[f"{group:02X}/{parameter:02X}"] = DmpResponse(
+                    plain_hex="", group=group, parameter=parameter, operation=0x19, value=value,
+                )
+            else:
+                self._read_dmp_register_locked(registers, *target, group, parameter, required=required)
+        # Only a coherent single-element vector has a scalar projection. Other
+        # indexed fields retain their typed repository entries and no aggregate.
+        scalar_registers = {
+            key: replace(parsed, value=None)
+            if (indexed_coordinates and not single_indexed and key in {"04/11", "04/18", "04/19"})
+            or (key not in position_metadata and
+                (info := self.parameters.info_for(self.parameters.address(parsed.group, parsed.parameter))) is not None and info.indexed)
+            else parsed
+            for key, parsed in registers.items()
+        }
         status = status_from_dmp_registers(
             scalar_registers,
-            position_metadata=position_metadata if any(position_metadata.values()) else None,
+            position_metadata=projected_metadata if single_indexed else position_metadata if any(position_metadata.values()) else None,
+            hardware_info=self.parameters.info_for(self.parameters.address(4, 0xD2)),
             transformation_ratio=self.parameters.position_ratio(),
         )
+        if any(
+            self.parameters.info_for(self.parameters.address(4, p)) != position_metadata[f"04/{p:02X}"]
+            for p in (0x11, 0x18, 0x19)
+        ):
+            status = replace(status, position=None, current_position=None, open_position=None,
+                             closed_position=None,
+                             registers=dict(status.registers) | {"Position/Invalid": "coordinate_metadata_changed"},
+                             fresh_registers=status.fresh_registers | {"Position/Invalid"})
         values = {}
         for key, parsed in registers.items():
             if "@" in key:
@@ -1537,7 +1566,9 @@ class NiceBidiClient:
             if key not in registers:
                 continue
             group, parameter = (int(x, 16) for x in key.split("/"))
-            observation = self.parameters.observation_for(self.parameters.address(group, parameter))
+            info = position_metadata.get(key)
+            index = 0 if single_indexed and info is not None and info.indexed else None
+            observation = self.parameters.observation_for(self.parameters.address(group, parameter, index=index))
             if observation:
                 times[name] = observation.monotonic
         return replace(status, observation_times=times, **values)

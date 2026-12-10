@@ -226,7 +226,7 @@ How the position is read depends on the frame (`protocol/t4/live.py`,
 | Frame | Conversion | Confirmed on |
 | --- | --- | --- |
 | target `FF.01`, value up to 7000 | raw scalar: `(raw − 04/19) / (04/18 − 04/19) × 100` when the encoder ends are known, a `live_scalar` calibration first, else `raw / 7000 × 100` | ROBUSR10 FG01h (#57 run 0: 135 of 135 events within ±2 % of the polled position); RBA4R10 (#14) |
-| other target, value 0-100 | percent, used as it is | *guess*: some CU_WIFI devices, no model named |
+| target `00.FF` | unscaled unsigned quantity; use validated controller coordinates or an explicit scalar calibration, otherwise retain as unverified evidence | no recipient-based percentage inference |
 
 See [position_calibration.md](position_calibration.md) for how each format is used.
 
@@ -471,18 +471,30 @@ percent.
 | 1 | pause time left (s) | 30 after a photocell reversal | ✓ |
 | 2 | courtesy light time left (s) | 60 after a stop, counts down | ✓ |
 | 3 | bus current (%) | 11 in every sample | ✓ |
-| 4 | service voltage | 34 at rest, 30-33 while moving (unit V is a *guess*) | ✓ |
+| 4 | service voltage (V) | 34 at rest, 30-33 while moving; native formatter `%d;V` | ✓ |
 | 5 | torque M1 (%) | 50-60 at the start, 20-45 running, 12-30 in the slowdown | ✓ |
 | 6 | torque M2 (%) | not available (0) | ✓ |
-| 7 | motor temperature | 15-28 raw (two days); signed `ldrsh` in the app | ✓ |
+| 7 | motor temperature (°C) | 15-28 raw (two days); native sign-magnitude word | ✓ |
 | 8, 9 | voltage M1, M2 (%) | not available (0) | ✓ |
 | 10 | speed M1 (%) | 95-99 opening, 71-84 closing, 17-19 in the slowdown | ✓ |
 | 11 | speed M2 (%) | not available (0) | ✓ |
 | 12 | not used by the app or the integration | same value as 04/11 (5235 when open) | — |
 | 13 | — | 0 | — |
 
-The integration shows the motor temperature as raw − 9 °C. The app shows the raw
-value; the −9 offset is not confirmed (#57).
+Primary temperature/voltage sensors and hardware diagnostic cards share the same
+INFO-aware decoder. Temperature uses the native app's sign-magnitude format:
+`00 1c` = 28 °C and `80 05` = −5 °C. No universal temperature correction is
+applied. The earlier unconfirmed −9 °C adjustment is removed.
+
+Availability comes from each INFO descriptor, not from the GET word's high bit.
+With an installed descriptor, non-temperature values are unsigned, a temperature's
+high bit is its sign, and zero is a valid reading. Explicitly unavailable or
+missing descriptors suppress their fields. Without a usable descriptor list,
+legacy raw non-percent fields retain their compatibility fallback; installation
+remains unverified and percent fields stay unavailable. Primary all-FF fillers
+remain unavailable. Legacy temperature `80 00` remains unavailable without INFO;
+an installed descriptor makes its native negative-zero representation numeric 0.
+See [native decoder audit](native_decoder_audit.md#hardware-temperature-and-availability).
 
 ### 04/DA — Last 8 maneuvers
 

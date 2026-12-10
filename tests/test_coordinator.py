@@ -3023,11 +3023,9 @@ async def test_extended_scan_reads_nhk_status_fields_once(hass: HomeAssistant) -
     assert client.nhk_status_reads == 2
 
 
-async def test_interface_clock_offset_uses_the_home_assistant_time_zone(hass: HomeAssistant) -> None:
-    """The module sends local time without a zone (CET here): 21:37:10 local at 20:37:20 UTC = -10 s."""
+async def test_interface_clock_offset_does_not_guess_the_home_assistant_time_zone(hass: HomeAssistant) -> None:
+    """An unzoned STATUS date is not a verified cross-model instant."""
     from datetime import UTC, datetime
-
-    from homeassistant.util import dt as dt_util
 
     from custom_components.nice_bidiwifi.sensor import _interface_clock_offset
 
@@ -3035,11 +3033,10 @@ async def test_interface_clock_offset_uses_the_home_assistant_time_zone(hass: Ho
     instance = _coordinator(hass)
     instance.nhk_status_fields = {"NHK/InterfaceDate": "2026-11-15T21:37:10"}
     instance.nhk_status_read_at = datetime(2026, 11, 15, 20, 37, 20, tzinfo=UTC)
-    assert dt_util.get_default_time_zone().key == "Europe/Warsaw"
-    assert _interface_clock_offset(instance) == -10
-
-    instance.nhk_status_fields = {"NHK/InterfaceDate": "garbage"}
     assert _interface_clock_offset(instance) is None
+
+    instance.nhk_status_fields = {"NHK/InterfaceDate": "2026-11-15T20:37:10Z"}
+    assert _interface_clock_offset(instance) == -10
 
 
 async def test_position_metadata_loads_without_pro_controls(hass: HomeAssistant) -> None:

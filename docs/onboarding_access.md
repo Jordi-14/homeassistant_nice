@@ -68,6 +68,16 @@ client rereads the list under the session lock immediately before writing and
 requires the selected record to remain unchanged. It sends once, then reads back
 the target's role. After any uncertain outcome, inspect again before retrying.
 
+Known permission names are compared without case sensitivity, as in the app;
+username/controller IDs retain exact matching. Optional client type, OS version
+and manufacturer-notification attributes stay private and are preserved when a
+role is changed. Missing attributes are omitted rather than replaced with blank
+or unknown defaults. Changes to these attributes also invalidate a stale target
+selection. After an acknowledged edit, contradictory returned metadata is a
+verification failure and never triggers a replay. Omitted optional echoes remain
+unverified rather than being interpreted as deletion. This does not add a
+notification-preference editor.
+
 Configuration writes, interface naming, clock/time-zone synchronization and reboot
 also require a freshly verified administrator role. Unknown permissions do not
 become administrator rights. Existing ordinary gate control remains governed by
@@ -79,6 +89,19 @@ and does not mean cloud ownership.
 
 Identify sends one explicit unsigned IDENTIFY request while stationary. Its visible
 effect depends on the module. It is never sent automatically during discovery.
+
+## Clock-offset evidence
+
+The optional clock-offset sensor compares a module timestamp only when its UTC
+offset is explicit. INFO Date uses the app's UTC contract and is retained with
+its own response capture time. An explicitly zoned STATUS timestamp can supply a
+newer sample. An unzoned STATUS date is not assigned Home Assistant's timezone;
+its basis is unverified and it cannot create a clock-drift measurement.
+
+Sensor attributes identify the source, timestamp basis and actual sample time.
+A newer unzoned STATUS poll does not make an older INFO clock sample current.
+No extra clock polling, automatic synchronization or timezone change is started.
+The existing explicit time-synchronization action remains separate.
 
 ## Sessions and recovery
 

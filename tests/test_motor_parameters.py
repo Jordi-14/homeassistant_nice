@@ -31,6 +31,7 @@ from custom_components.nice_bidiwifi.protocol.t4.motors import (
     MOTOR_SETTINGS,
 )
 from custom_components.nice_bidiwifi.protocol.t4.settings import OPENING_FORCE
+from custom_components.nice_bidiwifi.protocol.t4.values import ParameterCodec
 from tests.conftest import FakeClient, make_status
 from tests.native_menu_fixtures import install_menu_fixture, set_pro_controls
 from tests.test_client import _client, _dmp_response
@@ -363,3 +364,70 @@ def test_client_sends_the_native_frame_and_refuses_changed_metadata(monkeypatch)
     with pytest.raises(NiceParameterError, match="metadata changed"):
         client.write_parameter(prepared)
     assert len(frames) == 1
+
+
+def test_observed_off_step_position_is_valid_without_loosening_new_edits():
+    repository = ParameterRepository()
+    info = replace(INFO, step=24)
+    grant(repository, info=info)
+    codec = ParameterCodec(info)
+    assert codec.decode((1001).to_bytes(2, "big")) == (1001, 1001)
+    repository.validate_motor_value(info, 1001)
+    assert repository.validate_indexed_write(SETTING, 1001, 0, for_display=True) == info
+    with pytest.raises(NiceParameterError, match="step"):
+        repository.prepare_indexed_write(SETTING, 1001, 0)
+    assert repository.prepare_indexed_write(SETTING, 1008, 0).value == 1008
+
+
+@pytest.mark.parametrize("value,change", [
+    (0xFFFF, {"maximum": 0xFFFF}),
+    (4001, {}),
+    (-1, {}),
+    (True, {}),
+    (256, {"size": 1}),
+    (1001, {"flags": 0x91, "scale": None}),
+])
+def test_peer_validation_still_rejects_unavailable_or_uninterpretable_values(value, change):
+    repository = ParameterRepository()
+    with pytest.raises(NiceParameterError):
+        repository.validate_motor_value(replace(INFO, step=24, **change), value)
+
+
+def test_observed_choice_requires_a_known_code_and_signed_minus_one_is_preserved():
+    repository = ParameterRepository()
+    choice = replace(INFO, size=1, function=0xF5, flags=0xE1,
+                     options=(16, 17), minimum=None, maximum=None, step=None)
+    repository.validate_motor_value(choice, 17)
+    with pytest.raises(NiceParameterError, match="options"):
+        repository.validate_motor_value(choice, 18)
+    signed = replace(INFO, function=5, minimum=-100, maximum=100, step=24)
+    repository.validate_motor_value(signed, -1)
+    empty_choice = replace(INFO, size=1, function=8, flags=0xE1,
+                           string_choices=("", "one"), minimum=None, maximum=None, step=None)
+    repository.validate_motor_value(empty_choice, "")
+    with pytest.raises(NiceParameterError):
+        ParameterCodec(empty_choice).encode("")
+
+
+async def test_off_step_existing_peer_does_not_block_an_aligned_other_motor_edit(hass, monkeypatch):
+    owner = await motor_owner(hass, monkeypatch)
+    info = replace(INFO, step=24)
+    owner.client.dmp_info[(4, 0x18)] = info
+    owner.client.motor_values = {0: 1001, 1: 3109}
+    owner.parameters.record_info(owner.parameters.address(4, 0x18), info)
+    try:
+        await owner.configuration.async_refresh_parameter(OPENING.key)
+        assert owner.configuration.view(OPENING.key, index=0).writable
+        assert owner.configuration.view(OPENING.key, index=1).writable
+        await owner.configuration.async_write(OPENING.key, 3000, index=1)
+        assert owner.client.motor_values == {0: 1001, 1: 3000}
+        assert len(owner.client.motor_writes) == 1
+        assert owner.client.motor_writes[0].address.index == 1
+        assert str(owner.command_executor.last_result.verification) == "verified"
+        assert dict(owner.command_executor.last_result.details)["changed_peer_indexes"] == ()
+        assert owner.configuration.view(OPENING.key, index=0).writable
+        with pytest.raises(NiceParameterError, match="step"):
+            await owner.configuration.async_write(OPENING.key, 3001, index=1)
+        assert len(owner.client.motor_writes) == 1
+    finally:
+        await owner.async_shutdown()

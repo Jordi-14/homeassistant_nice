@@ -184,6 +184,7 @@ def _parse_device_event(
             live_status.event_payload_hex if live_status is not None else None
         ),
         t4_state=live_status.state if live_status is not None else None,
+        t4_state_payload_kind=live_status.state_payload_kind if live_status is not None else None,
         t4_raw_position=(live_status.raw_position if live_status is not None else None),
         t4_position_scale=(
             live_status.position_scale if live_status is not None else None
@@ -241,13 +242,20 @@ def parse_nhk_event_frame(
 
     # base = last payload with state or position, else the first one
     live_status = next(
-        (p for p in reversed(parsed_payloads) if p.affects_gate_status),
-        parsed_payloads[0] if parsed_payloads else None,
+        (p for p in reversed(parsed_payloads) if p.raw_position is not None or p.position is not None),
+        next((p for p in reversed(parsed_payloads) if p.affects_gate_status),
+             parsed_payloads[0] if parsed_payloads else None),
     )
     for other in parsed_payloads:
         if other is not live_status:
             live_status = merge_live_event_fields(live_status, other)
 
+    # State and quantity can come from different frames in the same response.
+    # A later unscaled quantity must not hide an explicit state transition.
+    state_payload = next((p for p in reversed(parsed_payloads) if effective_live_state(p) is not None), None)
+    if live_status is not None and state_payload is not None:
+        live_status = replace(live_status, state=state_payload.state,
+                              state_payload_kind=state_payload.payload_kind)
     kind = _event_kind(root)
     observed_at = received_at or datetime.now(UTC)
     all_devices = [node for node in root.iter() if _local_name(node.tag) == "Device"]

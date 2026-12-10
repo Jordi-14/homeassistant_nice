@@ -549,7 +549,17 @@ class NiceEventController(RuntimeController):
         position_observed = event.position_ignored_reason is None and (
             event.position is not None or event.position_error is not None
         )
+        if event.t4_raw_position is not None and event.t4_position_scale is not None:
+            registers["NHK/T4LatestPositionRaw"] = str(event.t4_raw_position)
+            registers["NHK/T4LatestPositionScale"] = event.t4_position_scale
+        if event.position_ignored_reason is not None and event.t4_raw_position is not None:
+            registers["NHK/T4PositionIgnored"] = event.position_ignored_reason
+            registers["NHK/T4UnverifiedPositionRaw"] = str(event.t4_raw_position)
+            if event.t4_position_scale is not None:
+                registers["NHK/T4UnverifiedPositionScale"] = event.t4_position_scale
         if position_observed:
+            registers.pop("NHK/T4UnverifiedPositionRaw", None)
+            registers.pop("NHK/T4UnverifiedPositionScale", None)
             # Unavailable is a fresh observation too. Recording it prevents a
             # poll already in flight from restoring an older numeric position.
             updates["position"] = event.position
@@ -566,13 +576,14 @@ class NiceEventController(RuntimeController):
             registers["NHK/T4PayloadKind"] = event.t4_payload_kind
         if event.t4_state is not None:
             registers["NHK/T4Status"] = event.t4_state
+            registers["NHK/T4StatePayloadKind"] = event.t4_state_payload_kind or event.t4_payload_kind or "unknown"
         if position_observed and event.t4_raw_position is not None:
             registers["NHK/T4InstantPositionRaw"] = str(event.t4_raw_position)
         if position_observed and event.t4_position_scale is not None:
             registers["NHK/T4InstantPositionScale"] = event.t4_position_scale
         if event.t4_payload_kind == "04/40":
             registers.pop("NHK/T4StatusIgnored", None)
-            if event.t4_state not in {None, STATE_OPENING, STATE_CLOSING}:
+            if (event.t4_state_payload_kind or event.t4_payload_kind) == "04/40" and event.t4_state not in {None, STATE_OPENING, STATE_CLOSING}:
                 registers["NHK/T4StatusIgnored"] = "04/40_position_only"
         if event.obstruction is not None:
             updates["obstacle"] = event.obstruction
@@ -598,9 +609,9 @@ class NiceEventController(RuntimeController):
             if "state" in updates:
                 sources["state"] = (
                     "t4_04_02"
-                    if event.t4_payload_kind == "04/02"
+                    if (event.t4_state_payload_kind or event.t4_payload_kind) == "04/02"
                     else "t4_04_40_motion"
-                    if event.t4_payload_kind == "04/40"
+                    if (event.t4_state_payload_kind or event.t4_payload_kind) == "04/40"
                     else "nhk_door_status"
                 )
             if "position" in updates:

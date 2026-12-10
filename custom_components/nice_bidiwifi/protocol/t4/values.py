@@ -186,6 +186,51 @@ class ParameterCodec:
             return str(error)
         return None
 
+    def validate_observation(self, value):
+        """Validate a reported scalar without imposing the editor's increment.
+
+        Position capture in Pro saves the actual encoder value, which need not
+        lie on the input widget's step lattice. A peer readback is not a new edit.
+        """
+        info = self.info
+        if not self.readable or self.kind not in {"number", "choice"}:
+            raise NiceParameterError("Controller value has no supported scalar interpretation")
+        if info.byte_order not in {"big", "little"}:
+            raise NiceParameterError("Controller value byte order is not supported")
+        if self.kind == "choice":
+            if isinstance(value, bool) or value not in info.scalar_options:
+                raise NiceParameterError("Value is not one of the controller's options")
+            if isinstance(value, str):
+                encoded = value.encode("utf-8")
+                if len(encoded) > 255:
+                    raise NiceParameterError("Controller text option is too long")
+                # GET may carry a zero-terminated empty choice. That is valid
+                # observed state even though a new SET needs a nonempty payload.
+                encoded = encoded or b"\0"
+            else:
+                if not self.numeric or not isinstance(value, int):
+                    raise NiceParameterError("Controller choice must be a supported scalar")
+                try:
+                    encoded = value.to_bytes(info.size, info.byte_order)
+                except OverflowError as error:
+                    raise NiceParameterError("Value does not fit the controller's width") from error
+        else:
+            if not self.numeric or not isinstance(value, int) or isinstance(value, bool):
+                raise NiceParameterError("Controller value must be an integer")
+            if (
+                info.minimum is not None and info.maximum is not None and info.minimum > info.maximum
+                or info.minimum is not None and value < info.minimum
+                or info.maximum is not None and value > info.maximum
+            ):
+                raise NiceParameterError("Value is outside the controller's range")
+            try:
+                encoded = value.to_bytes(info.size, info.byte_order, signed=bool(info.signed))
+            except OverflowError as error:
+                raise NiceParameterError("Value does not fit the controller's width") from error
+        decoded, interpreted = self.decode(encoded)
+        if decoded != value or interpreted is None:
+            raise NiceParameterError("Controller value is unavailable or cannot be interpreted")
+
     def validate(self, value):
         if reason := self.write_reason:
             raise NiceParameterError(reason)

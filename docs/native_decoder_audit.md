@@ -331,3 +331,29 @@ read scheduling, not setting writes or movement command priority.
 
 The value reader honors HA's disabled-polling preference after its initial
 subscription read. This preference is checked without changing the config entry.
+
+
+## Hardware temperature and availability
+
+The supplied artifact's `HardwareDiagnostic::init` at `0x217b0` selects field
+availability from the INFO descriptor's high bit (`0x21800`–`0x21810`). A missing
+availability bit sets the displayed field type to `-`; it is not a test of the
+GET value's sign. Non-percent GET words are retained as big-endian unsigned
+16-bit values (`0x2187c`–`0x2189c`). The `v`, `p` and `s` formatter paths use
+unsigned word loads. Their format literals are `%d;V` at `0x6dcd`, `%d;%%` at
+`0x6ff7` and `%d;s` at `0x7724`.
+
+Temperature's `c` formatter at `0x21adc` reads the word, tests bit 15 and chooses
+`%d;C` or `-%d;C`. The negative branch masks the magnitude with `0x7fff` at
+`0x21c28`. Thus `0005` is 5 °C, `8005` is −5 °C and `8000` formats as negative
+zero. This is sign-magnitude, not two's-complement. The native format contains no
+−9 correction. Java `T4HardwareDiagnostic.HardwareValue` and the diagnostic
+presenter retain this formatted value.
+
+One shared decoder now supplies primary sensors, hardware and inverter cards.
+Descriptor availability is authoritative where known, including zero readings
+and unsigned high-bit values. Missing metadata retains the legacy non-percent
+fallback without claiming installed fields. All-FF primary sentinels and the
+legacy no-INFO `8000` temperature filler remain unavailable. Regression examples
+are independently specified from the instructions and format literals above;
+they establish software interpretation, not temperature calibration on hardware.

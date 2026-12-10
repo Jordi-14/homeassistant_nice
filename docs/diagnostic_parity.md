@@ -54,7 +54,7 @@ Diagnostic entities and Module permission expose stable values, permissions, err
 
 ## Hardware, inverter and power
 
-BlueBus and I/O use the reviewed decoders and installed-item masks. Hardware D2 and inverter D4 use the same app hardware decoder with controller-supplied availability and scales. Motor 1 and motor 2 fields remain distinct. Primary service-voltage and temperature values are included where descriptors make them available. Missing installation metadata is explicit; no aggregate motor percentage is invented.
+BlueBus and I/O use the reviewed decoders and installed-item masks. Hardware D2 and inverter D4 use the same app hardware decoder with controller-supplied availability and scales. Motor 1 and motor 2 fields remain distinct. Primary service-voltage and temperature sensors use that same INFO-aware result. Temperature uses the native sign-magnitude word without the earlier unconfirmed −9 adjustment. Explicit unavailable descriptors suppress primary fields; installed zero and unsigned non-temperature high-bit values are retained. Missing installation metadata keeps the legacy non-percent fallback explicit; no aggregate motor percentage is invented.
 
 Optional diagnostic cards are disabled by default. Enabling I/O/hardware monitoring adds only the reviewed D1/D2 GETs to moving polls. Inverter moving reads require complete verified D4 INFO descriptors first. User commands and Stop keep priority. Failed reads do not refresh the capture age of retained evidence, and late results after reconnect/shutdown are discarded.
 

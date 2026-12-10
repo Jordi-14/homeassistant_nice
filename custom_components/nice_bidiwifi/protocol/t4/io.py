@@ -65,17 +65,17 @@ LIMITER_STATES = ("ok", "level_1", "level_2", "motor_alarm")
 # at the stop; pause_time_left 30 after a photocell reversal; courtesy light 60 after a stop, counting down;
 # speed_m1 95-99 % opening and 71-84 % closing with settings 80/70, so a measured value, not the set point;
 # 17-19 % in the slow zone; torque_m1 50-60 % at the start, 20-45 % running; service voltage 34 at rest, 30-33 moving.
-# 04/D2 fields at offset 2 * index; "%" fields are scaled with M from INFO. None = already a sensor
-# (service voltage, motor temperature).
-HARDWARE_FIELDS: tuple[tuple[str | None, bool], ...] = (
+# 04/D2 fields at offset 2 * index; "%" fields are scaled with M from INFO.
+# Primary sensors and diagnostic cards use this same field interpretation.
+HARDWARE_FIELDS: tuple[tuple[str, bool], ...] = (
     ("work_time_left", False),
     ("pause_time_left", False),
     ("courtesy_light_time_left", False),
     ("bus_current", True),
-    (None, False),
+    ("service_voltage", False),
     ("torque_m1", True),
     ("torque_m2", True),
-    (None, False),
+    ("motor_temperature", False),
     ("voltage_m1", True),
     ("voltage_m2", True),
     ("speed_m1", True),
@@ -128,27 +128,47 @@ def dgx_percent(value: int, full_scale: int) -> int:
     return (((value >> shift) * 100) & 0xFFFC) // (full_scale >> shift) & 0xFF
 
 
+PRIMARY_HARDWARE_FIELDS = frozenset({"service_voltage", "motor_temperature"})
+
+
 def decode_hardware_diagnostic(data: bytes | None, info: DmpInfo | None, *, include_primary: bool = False) -> dict[str, int] | None:
-    """Return the available 04/D2 fields by name; percent fields need INFO, others are raw values."""
-    if not data or len(data) < 2 or all(b in (0x00, 0xFF) for b in data):
+    """Decode the app's available hardware values for every diagnostic consumer.
+
+    INFO availability is independent of the GET value. A temperature's GET sign
+    bit carries sign-magnitude; installed non-temperature fields are unsigned.
+    With no descriptor list, raw non-percent fields keep their
+    compatibility path, whose installation state remains unverified.
+    """
+    if not data or len(data) < 2:
         return None
+    descriptors = info.values if info is not None else None
+    if descriptors is not None and info.size != 2:
+        return None  # Known metadata must match the verified hardware layout.
+    if all(byte == 0xFF for byte in data):
+        return None
+    if descriptors is None and all(byte in (0x00, 0xFF) for byte in data):
+        return None  # Preserve legacy no-data handling without availability evidence.
     out: dict[str, int] = {}
     for index, (name, percent) in enumerate(HARDWARE_FIELDS[: len(data) // 2]):
-        if name is None:
-            if not include_primary:
+        if name in PRIMARY_HARDWARE_FIELDS and not include_primary:
+            continue
+        descriptor = None
+        if descriptors is not None:
+            if index >= len(descriptors) or not descriptors[index] & 0x8000:
                 continue
-            name = {4: "service_voltage", 7: "motor_temperature"}.get(index)
-            if name is None:
-                continue
-        scale = info.values[index] if info and info.values and index < len(info.values) else None
-        if scale is not None and not scale & 0x8000:
-            continue  # not available on this controller
-        if data[2 * index] & 0x80:
-            continue  # the app shows "-"
+            descriptor = descriptors[index]
         value = int.from_bytes(data[2 * index : 2 * index + 2], "big")
+        if name in PRIMARY_HARDWARE_FIELDS and value == 0xFFFF:
+            continue  # Established unavailable filler for primary measurements.
+        if name == "motor_temperature":
+            if descriptors is None and value == 0x8000:
+                continue  # Legacy filler; installed negative zero is valid.
+            value = -(value & 0x7FFF) if value & 0x8000 else value
+        elif descriptors is None and value & 0x8000:
+            continue  # Legacy fallback has no descriptor proving availability.
         if percent:
-            if scale is None:
-                continue  # the full scale comes only from INFO
-            value = dgx_percent(value, scale & 0x7FFF)
+            if descriptor is None:
+                continue  # Full scale is only established by INFO.
+            value = dgx_percent(value, descriptor & 0x7FFF)
         out[name] = value
     return out

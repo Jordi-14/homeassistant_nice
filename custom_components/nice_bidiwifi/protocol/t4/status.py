@@ -7,6 +7,7 @@ from .info import DmpInfo
 from .coordinates import interpret_coordinates
 from .values import ParameterCodec
 from .bluebus import decode_bluebus_devices
+from .io import decode_hardware_diagnostic
 from .dmp import (
     DmpResponse,
     dmp_ascii,
@@ -151,20 +152,6 @@ def decode_controller_errors(data: bytes | None) -> dict[str, bool] | None:
     }
 
 
-# Below this raw value the field is not a real temperature.
-MIN_RAW_TEMPERATURE = -50
-# FF FF and 80 00 are "no value" fillers, not -1 or -32768
-NO_TEMPERATURE = frozenset({b"\xff\xff", b"\x80\x00"})
-
-
-def _motor_temperature(data: bytes | None) -> int | None:
-    """04/D2 offset 14: signed 16-bit (MyNice Pro reads it with ldrsh), so frost stays visible."""
-    if not data or len(data) < 16 or data[14:16] in NO_TEMPERATURE:
-        return None
-    raw = int.from_bytes(data[14:16], "big", signed=True)
-    return raw - 9 if raw >= MIN_RAW_TEMPERATURE else None
-
-
 def _coding_type(value: int | None) -> str | None:
     """RadioCfgCodingType.getCodingType: active-low bits, 7 = defined, 4 = FLO, 6 = HCS, 5 = FLOR."""
     if value is None or value > 0xFF or value & 0x80:
@@ -185,6 +172,7 @@ def status_from_dmp_registers(
     *,
     position_metadata: dict[str, DmpInfo | None] | None = None,
     transformation_ratio: int | None = None,
+    hardware_info: DmpInfo | None = None,
 ) -> NiceStatus:
     """Build normalized status from parsed controller and OXI registers."""
     state = status_from_register(registers.get("04/01"))
@@ -235,8 +223,11 @@ def status_from_dmp_registers(
         else None
     )
     diagnostic_parameters = dmp_bytes(registers.get("04/D2"))
-    if diagnostic_parameters and all(
-        value in {0x00, 0xFF} for value in diagnostic_parameters
+    hardware = decode_hardware_diagnostic(
+        diagnostic_parameters, hardware_info, include_primary=True,
+    )
+    if hardware is None and diagnostic_parameters and all(
+        byte in (0x00, 0xFF) for byte in diagnostic_parameters
     ):
         diagnostic_parameters = None
 
@@ -269,14 +260,8 @@ def status_from_dmp_registers(
         bluebus_devices=decode_bluebus_devices(dmp_bytes(registers.get("04/D0"))),
         controller_errors=decode_controller_errors(diagnostics_io),
         last_maneuvers=decode_last_maneuvers(dmp_bytes(registers.get("04/DA"))),
-        motor_temperature=_motor_temperature(diagnostic_parameters),
-        service_voltage=(
-            int.from_bytes(diagnostic_parameters[8:10], "big")
-            if diagnostic_parameters
-            and len(diagnostic_parameters) > 9
-            and diagnostic_parameters[8] < 0x80  # vendor "not available"
-            else None
-        ),
+        motor_temperature=hardware.get("motor_temperature") if hardware is not None else None,
+        service_voltage=hardware.get("service_voltage") if hardware is not None else None,
         diagnostics_parameters=(
             diagnostic_parameters.hex(" ")
             if diagnostic_parameters is not None
