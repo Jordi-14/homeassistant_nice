@@ -20,6 +20,7 @@ from custom_components.nice_bidiwifi.models.position import resolve_position
 from custom_components.nice_bidiwifi.protocol.nhk.codec import frame_xml
 from custom_components.nice_bidiwifi.protocol.nhk.events import parse_nhk_event_frame
 from custom_components.nice_bidiwifi.protocol.t4.codec import xor_sha256
+from custom_components.nice_bidiwifi.protocol.t4.info import DmpInfo
 from tests.conftest import FakeClient, config_entry_data, make_status
 
 
@@ -75,7 +76,7 @@ async def test_live_encoder_reading_and_next_poll_agree(hass, profile) -> None:
     ("closed", "opened", "raw", "expected"),
     [(1000, 5000, 3000, 50.0), (5000, 1000, 3000, 50.0), (1000, 5000, 0, None), (1000, 5000, 6000, None)],
 )
-async def test_raw_encoder_bounds_support_offset_reverse_and_clamping(hass, closed, opened, raw, expected) -> None:
+async def test_raw_encoder_bounds_support_offset_reverse_and_reject_outliers(hass, closed, opened, raw, expected) -> None:
     coordinator = _coordinator(hass, closed=closed, opened=opened)
     coordinator.event_controller._handle_raw_frame(_raw_event(raw))
     assert coordinator.data.position == expected
@@ -140,3 +141,52 @@ async def test_stop_override_does_not_restore_an_old_live_position(hass) -> None
     normalized = coordinator._normalize_status_for_display(status)
     assert normalized.position is None
     await coordinator.async_shutdown()
+
+
+def _position_metadata(owner, current, endpoint=None):
+    for parameter, info in ((0x11, current), (0x18, endpoint or current), (0x19, endpoint or current)):
+        owner.parameters.record_info(owner.parameters.address(4, parameter), info)
+
+
+async def test_live_position_respects_current_register_limits(hass):
+    owner = _coordinator(hass, opened=2000)
+    current = DmpInfo(2, 0, 4, 1, minimum=0, maximum=1000)
+    endpoint = replace(current, maximum=2000)
+    _position_metadata(owner, current, endpoint)
+    owner.event_controller._handle_raw_frame(_raw_event(1500))
+    assert owner.data.position is None
+    assert owner.display_position is None
+    assert owner.latest_event.position is None
+    assert owner.latest_event.position_error == "live_position_not_comparable"
+    assert owner.data.registers["Position/Invalid"] == "live_position_not_comparable"
+    await owner.async_shutdown()
+
+
+async def test_live_virtual_coordinates_use_controller_ratio(hass):
+    owner = _coordinator(hass, opened=1000)
+    info = DmpInfo(2, 37, 20, 1, minimum=0, maximum=1000)
+    _position_metadata(owner, info)
+    owner.parameters.record_position_ratio((1000).to_bytes(2, "big"))
+    owner.event_controller._handle_raw_frame(_raw_event(500))
+    assert owner.data.position == 50
+    assert owner.latest_event.position == 50
+    assert owner.latest_event.position_ignored_reason is None
+    await owner.async_shutdown()
+
+
+@pytest.mark.parametrize("signed", [False, True])
+async def test_unverified_live_format_preserves_polled_position(hass, signed):
+    closed, opened, current, position = (-1000, 1000, 0, 50) if signed else (0, 100000, 35000, 35)
+    owner = _coordinator(hass, closed=closed, opened=opened)
+    owner.async_set_updated_data(make_status(state="opening", position=position,
+        current_position=current, closed_position=closed, open_position=opened))
+    info = DmpInfo(2 if signed else 4, 0, 5 if signed else 4, 1,
+        minimum=-32768 if signed else 0, maximum=32767 if signed else 100000)
+    _position_metadata(owner, info)
+    owner.event_controller._handle_raw_frame(_raw_event(3500))
+    assert owner.data.position == position
+    assert owner.latest_event.position is None
+    assert owner.latest_event.position_ignored_reason == "unverified_live_coordinate_format"
+    assert "Position/Invalid" not in owner.data.registers
+    assert "NHK/T4InstantPositionRaw" not in owner.data.registers
+    await owner.async_shutdown()

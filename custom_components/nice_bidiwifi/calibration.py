@@ -2126,6 +2126,7 @@ class NiceBidiCalibrationController(RuntimeController["NiceBidiDataUpdateCoordin
             self._coordinator.update_interval = ERROR_UPDATE_INTERVAL
             raise
 
+        status = self._coordinator.position_controller.normalize_polled_position(status)
         status = self._coordinator.position_controller._normalize_status_for_display(self._coordinator.position_controller._apply_recent_stop_status_hint(status))
         self._coordinator._store_successful_status(status)
         self._coordinator.async_set_updated_data(status)
@@ -2569,6 +2570,7 @@ class NiceBidiCalibrationController(RuntimeController["NiceBidiDataUpdateCoordin
             and status.closed_position != status.open_position
             and "Position/Invalid" not in status.registers
             and "NHK/T4CalibratedPosition" not in status.registers
+            and (status.observed_fields is None or "position" in status.observed_fields)
             and (
                 status.fresh_registers is None
                 or {"04/11", "04/18", "04/19"}.issubset(status.fresh_registers)

@@ -76,6 +76,8 @@ class NiceEvent:
     manoeuvre_average_current: float | None = None
     reset_device_class: str | None = None
     reset_cause: str | None = None
+    position_error: str | None = None
+    position_ignored_reason: str | None = None
 
     def as_event_attributes(self) -> dict[str, Any]:
         """Return public attributes suitable for an EventEntity trigger."""
@@ -87,6 +89,8 @@ class NiceEvent:
             ("state", self.state),
             ("raw_state", self.raw_state),
             ("position", self.position),
+            ("position_error", self.position_error),
+            ("position_ignored_reason", self.position_ignored_reason),
             ("t4_payload_kind", self.t4_payload_kind),
             ("t4_event_class", self.t4_event_class),
             ("t4_payload_hex", self.t4_payload_hex),

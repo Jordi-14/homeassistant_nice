@@ -115,13 +115,18 @@ A current position outside the reported travel endpoints is unavailable rather
 than clamped to 0% or 100%. This also clears the old animated/held percentage;
 a subsequent valid reading restores reporting. If this happens during a
 percentage movement or calibration, the integration requests Stop and ends that
-operation rather than continuing with an unreliable position. Calibration requires a controller
-open/closed state to confirm full travel. A calculated percentage alone cannot
+operation rather than continuing with an unreliable position. Calibration requires
+a controller open/closed state to confirm full travel. A calculated percentage alone cannot
 confirm an endpoint or hide a disagreement between the readings and limits.
 
 After Stop, fresh measured position is retained even while a short-lived stale
 movement state is masked. An estimated stopping target does not override that
 measurement. A reading captured before Stop is not fresh stopping evidence.
+
+Valid and invalid position observations follow the same ordering rules. A delayed
+poll cannot restore an older percentage after a newer bad live reading, or clear
+a newer good reading with an older warning. Cached live values are not re-scaled
+when a later poll supplies different endpoint values.
 
 This calibration measures percentage stopping accuracy. It does not replace the
 controller's own travel-limit learning, freeze controller limits, or start a
@@ -152,6 +157,15 @@ learn the observed closed/open scalar bounds during full travel. An explicit
 legacy `0..7000` conversion remains a fallback until usable bounds are known.
 Messages that already contain a percentage are not rescaled. Public protocol
 events and the cover use the same normalized live position.
+
+The raw live frame has an unsigned two-byte position. With known controller
+metadata it is used only when that representation matches the current-position
+register, and it must satisfy that register's limits as well as the travel
+endpoints. Signed, wider or incomplete current-position metadata does not justify
+a guessed conversion: that live percentage is ignored and the polled position
+remains usable. Diagnostics explain the ignored source. A valid explicit
+`live_scalar` calibration remains an independent reference for those frames.
+Position metadata is loaded for the main cover even when Pro controls are off.
 
 These older controllers may emit their numeric position only while moving.
 After an integration reload, the cover position can therefore remain unknown

@@ -367,6 +367,7 @@ class NiceBidiDataUpdateCoordinator(
         if token.generation != self.observations.generation or self.observations.closed:
             return self.data or self.observations.snapshot()
         status = self.event_controller.prepare_polled_obstacle(status)
+        status = self.position_controller.normalize_polled_position(status)
         status = self.observations.apply_poll(status, token)
         status = self.event_controller.reconcile_polled_obstacle(status)
         self.event_controller.diagnostic_reports.observe_state(status.state)

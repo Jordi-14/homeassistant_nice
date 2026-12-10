@@ -19,14 +19,21 @@ import time
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
 from pathlib import Path
+from types import ModuleType
 from typing import TextIO
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
-from scripts._standalone_client import load_client_module  # noqa: E402
-
-load_client_module(REPO_ROOT)
+# This tool needs only pure codecs. Importing the integration package normally
+# also loads Home Assistant setup when HA happens to be installed on the host.
+# Keep standalone startup independent of that optional runtime.
+PACKAGE_NAME = "custom_components.nice_bidiwifi"
+if PACKAGE_NAME not in sys.modules:
+    package = ModuleType(PACKAGE_NAME)
+    package.__path__ = [str(REPO_ROOT / "custom_components" / "nice_bidiwifi")]
+    package.__package__ = PACKAGE_NAME
+    sys.modules[PACKAGE_NAME] = package
 
 from custom_components.nice_bidiwifi.protocol.nhk.codec import (  # noqa: E402
     frame_xml,

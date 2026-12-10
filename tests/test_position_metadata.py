@@ -151,3 +151,18 @@ async def test_calibration_stops_when_coordinates_become_inconsistent(hass, monk
         await owner.calibration_controller._async_read_motion_status()
     owner._async_send_action.assert_awaited_once_with("stop", refresh=False, simulate=False)
     await owner.async_shutdown()
+
+
+def test_fractional_bounds_keep_raw_thresholds_representable():
+    from dataclasses import replace
+
+    from custom_components.nice_bidiwifi.position import NiceBidiPositionController
+    from tests.conftest import make_status
+
+    status = replace(make_status(), registers={
+        "Position/ClosedInCurrentUnits": "3/2",
+        "Position/OpenInCurrentUnits": "15/2",
+    })
+    assert NiceBidiPositionController._clamp_raw(status, -1) == 2
+    assert NiceBidiPositionController._clamp_raw(status, 100) == 7
+    assert NiceBidiPositionController._raw_for_percent(status, 100) == 7

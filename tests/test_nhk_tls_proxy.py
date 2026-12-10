@@ -152,7 +152,8 @@ def test_real_tls_proxy_blocks_pair_and_relays_requests_responses_and_events(tmp
                     break
                 except ConnectionRefusedError:
                     if process.poll() is not None or time.monotonic() >= deadline:
-                        pytest.fail("Proxy did not open its local test listener")
+                        detail = process.stdout.read() if process.poll() is not None else "startup timed out"
+                        pytest.fail(f"Proxy did not open its local test listener: {detail}")
                     time.sleep(0.05)
             client_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
             client_context.check_hostname = False

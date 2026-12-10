@@ -20,6 +20,28 @@ CORE_REGISTERS = {
 }
 
 
+POSITION_GEOMETRY_REGISTERS = frozenset({
+    "Position/OpenInCurrentUnits", "Position/ClosedInCurrentUnits",
+})
+POSITION_SAMPLE_REGISTERS = frozenset({
+    "NHK/T4CalibratedPosition", "NHK/T4EncoderPosition",
+    "NHK/T4InstantPosition", "NHK/T4InstantPositionRaw",
+    "NHK/T4InstantPositionScale", "NHK/T4InstantPositionPayload",
+    "NHK/ConfirmedEndpointPosition", "NHK/LastKnownPositionFallback",
+    "NHK/LastKnownPositionInvalidated",
+})
+
+
+def is_position_register(key: str) -> bool:
+    """Position-derived metadata must follow its accepted position observation."""
+    return key.startswith("Position/") or key in POSITION_SAMPLE_REGISTERS
+
+
+def is_position_sample_register(key: str) -> bool:
+    """Live samples replace provenance while retaining encoder geometry."""
+    return is_position_register(key) and key not in POSITION_GEOMETRY_REGISTERS
+
+
 @dataclass(frozen=True, slots=True)
 class PollToken:
     revision: int
@@ -119,9 +141,9 @@ class ObservationStore:
                 )
             return "nhk_door_status" if "NHK/DoorStatus" in keys else "dmp_04_01"
         if name == "position":
-            if "NHK/T4CalibratedPosition" in status.registers:
+            if "NHK/T4CalibratedPosition" in keys:
                 return "t4_live_scalar_calibrated"
-            if "NHK/T4InstantPosition" in status.registers:
+            if "NHK/T4InstantPosition" in keys:
                 return "t4_04_40"
             return "dmp_encoder"
         return "dmp_get"
@@ -133,6 +155,7 @@ class ObservationStore:
         raw_fresh = set()
         self.revision += 1
         stamp = datetime.now(UTC).isoformat()
+        endpoints_changed = False
         for name in declared_fields(status):
             current = self._values.get(name)
             if current is not None and current.revision > token.revision:
@@ -148,6 +171,10 @@ class ObservationStore:
             captured = (status.observation_times or {}).get(name, self._clock())
             if current is not None and current.monotonic > captured:
                 continue
+            if name in {"open_position", "closed_position"} and (
+                current is None or current.value != getattr(status, name)
+            ):
+                endpoints_changed = True
             self._values[name] = FieldObservation(
                 getattr(status, name),
                 self._source(name, status, "poll"),
@@ -156,30 +183,37 @@ class ObservationStore:
                 stamp,
             )
             fresh.add(name)
-            if name == "position" and self._values[name].source == "dmp_encoder":
-                for marker in (
-                    "Position/Invalid",
-                    "Position/OpenInCurrentUnits",
-                    "Position/ClosedInCurrentUnits",
-                    "NHK/T4CalibratedPosition",
-                    "NHK/T4EncoderPosition",
-                    "NHK/T4InstantPosition",
-                    "NHK/T4InstantPositionRaw",
-                    "NHK/T4InstantPositionScale",
-                    "NHK/T4InstantPositionPayload",
-                    "NHK/ConfirmedEndpointPosition",
-                ):
-                    self._registers.pop(marker, None)
+            if name == "position":
+                # Clearing and installing provenance is part of accepting the
+                # position, including an explicit unavailable measurement.
+                for key in list(self._registers):
+                    if is_position_sample_register(key):
+                        self._registers.pop(key, None)
+        coordinate_fields = {"current_position", "open_position", "closed_position"}
+        geometry_accepted = coordinate_fields.issubset(fresh) and all(
+            self._values[name].value is not None for name in coordinate_fields
+        )
+        # Encoder geometry follows the raw coordinates, independently of a
+        # newer live percentage. Partial endpoint changes invalidate helpers.
+        if geometry_accepted or endpoints_changed:
+            for key in POSITION_GEOMETRY_REGISTERS:
+                self._registers.pop(key, None)
         keys = (
             status.fresh_registers
             if status.fresh_registers is not None
             else status.registers.keys()
         )
         for key in keys:
+            if key in POSITION_GEOMETRY_REGISTERS:
+                if not geometry_accepted:
+                    continue
+            elif is_position_sample_register(key) and "position" not in fresh:
+                continue
             current = self._registers.get(key)
             if (
                 key not in status.registers
-                or current is not None
+                or not is_position_register(key)
+                and current is not None
                 and current.revision > token.revision
             ):
                 continue
@@ -205,18 +239,43 @@ class ObservationStore:
         self.revision += 1
         now = self._clock()
         stamp = datetime.now(UTC).isoformat()
+        endpoints_changed = any(
+            name in values and (
+                name not in self._values or self._values[name].value != values[name]
+            )
+            for name in ("open_position", "closed_position")
+        )
+        coordinate_fields = {"current_position", "open_position", "closed_position"}
+        geometry_accepted = coordinate_fields.issubset(values) and all(
+            values[name] is not None for name in coordinate_fields
+        )
+        if geometry_accepted or endpoints_changed:
+            for key in POSITION_GEOMETRY_REGISTERS:
+                self._registers.pop(key, None)
         for name, value in values.items():
             if name not in BOOKKEEPING:
                 self._values[name] = FieldObservation(
                     value, (sources or {}).get(name, source), self.revision, now, stamp
                 )
+        if "position" in values:
+            for key in list(self._registers):
+                if is_position_sample_register(key):
+                    self._registers.pop(key, None)
         for key in removed_registers or ():
-            self._registers.pop(key, None)
+            if not is_position_register(key) or "position" in values:
+                self._registers.pop(key, None)
+        accepted_registers = set()
         for key, value in registers.items():
+            if key in POSITION_GEOMETRY_REGISTERS:
+                if not geometry_accepted and ("position" not in values or endpoints_changed):
+                    continue
+            elif is_position_sample_register(key) and "position" not in values:
+                continue
+            accepted_registers.add(key)
             self._registers[key] = FieldObservation(
                 value, source, self.revision, now, stamp
             )
-        return self._snapshot(set(values) - BOOKKEEPING, set(registers))
+        return self._snapshot(set(values) - BOOKKEEPING, accepted_registers)
 
     def diagnostics(self) -> dict:
         return {
