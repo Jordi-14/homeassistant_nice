@@ -1501,6 +1501,10 @@ class NiceBidiClient:
             f"04/{p:02X}": self.parameters.info_for(self.parameters.address(4, p))
             for p in (0x11, 0x18, 0x19)
         }
+        if self.parameters.position_ratio() is None and any(
+            info is not None and info.function_type == 11 for info in position_metadata.values()
+        ) and (CONTROLLER_TARGET.as_tuple(), 4, 0x10) not in covered:
+            reads.append((CONTROLLER_TARGET.as_tuple(), 4, 0x10, False))
         projected_metadata = scalar_coordinate_metadata(position_metadata)
         single_indexed = projected_metadata is not None and any(
             info is not None and info.indexed for info in position_metadata.values()

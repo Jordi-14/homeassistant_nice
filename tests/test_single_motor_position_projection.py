@@ -12,11 +12,11 @@ from custom_components.nice_bidiwifi.protocol.t4.info import DmpInfo
 from tests.test_client import _client, _dmp_response
 
 
-def _position_client(*, width=1, order="big", reverse=False, counts=(1, 1, 1), wrong_echo=False):
+def _position_client(*, width=1, order="big", reverse=False, counts=(1, 1, 1), wrong_echo=False, virtual=False):
     client = _client()
     raw_values = {0x11: 1000, 0x18: 0 if reverse else 2000, 0x19: 2000 if reverse else 0}
     for parameter, count in zip(raw_values, counts, strict=True):
-        info = DmpInfo(2, 0, 4, (0x80 | width) if count else 1,
+        info = DmpInfo(2, 37 if virtual else 0, 20 if virtual else 4, (0x80 | width) if count else 1,
             minimum=0, maximum=65535, step=24, array_size=count or None, byte_order=order)
         client.parameters.record_info(client.parameters.address(4, parameter), info)
     calls = []
@@ -33,6 +33,8 @@ def _position_client(*, width=1, order="big", reverse=False, counts=(1, 1, 1), w
             elif info.indexed:
                 data = b"\x00" + data + b"\x01" + data
             return b"<Response/>", [_dmp_response(group, parameter, data)]
+        if (group, parameter) == (4, 0x10):
+            return b"<Response/>", [_dmp_response(group, parameter, (1000).to_bytes(2, "big"))]
         return b"<Response/>", [_dmp_response(group, parameter, b"\x01")]
 
     client._t4_request_locked = exchange
@@ -105,3 +107,14 @@ def test_metadata_change_during_single_motor_poll_invalidates_projection():
     status = client._read_status_locked()
     assert status.position is None
     assert status.registers["Position/Invalid"] == "coordinate_metadata_changed"
+
+
+@pytest.mark.parametrize("count", [0, 1])
+def test_virtual_position_ratio_is_acquired_without_pro_controls(count):
+    client, calls = _position_client(counts=(count, count, count), virtual=True)
+    assert client.parameters.position_ratio() is None
+    assert client._read_status_locked().position == 50
+    assert client.parameters.position_ratio() == 1000
+    assert sum((group, parameter) == (4, 0x10) for group, parameter, _ in calls) == 1
+    assert client._read_status_locked().position == 50
+    assert sum((group, parameter) == (4, 0x10) for group, parameter, _ in calls) == 1

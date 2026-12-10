@@ -215,6 +215,8 @@ class ParameterRepository:
     ) -> ParameterObservation:
         self._check_scope(address)
         with self._lock:
+            if (address.address, address.endpoint, address.group, address.parameter, address.index) == (0, 3, 4, 0x10, None):
+                self.record_position_ratio(raw)
             record = self._records.setdefault(address, ParameterRecord())
             info = record.metadata
             if info is None and address.index is not None:
