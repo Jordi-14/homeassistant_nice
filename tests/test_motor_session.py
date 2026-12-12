@@ -98,7 +98,7 @@ class DelayedMotorTransport:
                 index = int.from_bytes(plain[14 : 14 + plain[13]], "big")
                 detail = ("get", index)
                 value = bytes(
-                    [1 - index if self.wrong_index else index]
+                    [1 - index if self.wrong_index and self.action_count else index]
                 ) + self.positions[index].to_bytes(2, "big")
                 raw = _dmp_response(4, 0x11, value)
                 key = b"reply-key"
@@ -513,3 +513,72 @@ async def test_shutdown_sends_stop_and_drains_channel_before_closing_transport(
     finally:
         await clean(owner, router)
         await asyncio.gather(request, return_exceptions=True)
+
+
+async def test_stop_has_reserved_response_capacity_when_inspections_fill_slots(
+    hass, monkeypatch
+):
+    owner, router, _, transport = await real_owner(hass, monkeypatch)
+    transport.role_delay = 1.05
+    session = router.open_motor_session(
+        router.access_session_scope, before_dispatch=lambda: None
+    )
+    reads = [
+        asyncio.create_task(hass.async_add_executor_job(session.read_pairings))
+        for _ in range(8)
+    ]
+    try:
+        await wait_for(
+            lambda: len([d for _, _, d in transport.trace if d[0] == "role"]) == 8
+        )
+        with pytest.raises(NiceParameterError, match="capacity"):
+            await hass.async_add_executor_job(session.read_pairings)
+        assert not any(d[0] == "role" for _, _, d in transport.replies)
+        await hass.async_add_executor_job(router.send_motor_action, 0, "stop")
+        stopped = transport.actions("stop")[0][0]
+        assert not any(d[0] == "role" and t < stopped for t, _, d in transport.replies)
+        await asyncio.gather(*reads)
+        assert session.report()["maximum_pending"] == 9
+    finally:
+        await asyncio.gather(*reads, return_exceptions=True)
+        router.end_motor_session(session)
+        await clean(owner, router)
+
+
+async def test_queued_stop_precedes_and_fences_a_queued_repeat(hass, monkeypatch):
+    owner, router, _, transport = await real_owner(hass, monkeypatch)
+    session = router.open_motor_session(
+        router.access_session_scope, before_dispatch=lambda: None
+    )
+    cancelled = threading.Event()
+    session._dispatch.acquire()
+
+    def guard():
+        if cancelled.is_set():
+            raise NiceParameterError("Movement was cancelled before transmission")
+
+    pulse = asyncio.create_task(
+        hass.async_add_executor_job(
+            lambda: session.send_motor_action(0, "open", before_dispatch=guard)
+        )
+    )
+    stop = asyncio.create_task(
+        hass.async_add_executor_job(lambda: session.send_motor_action(0, "stop"))
+    )
+    released = False
+    try:
+        await wait_for(lambda: session._dispatch.diagnostics()["pending"] == 2)
+        cancelled.set()
+        session._dispatch.release()
+        released = True
+        await stop
+        with pytest.raises(NiceParameterError, match="cancelled"):
+            await pulse
+        assert not transport.actions("open")
+        assert transport.actions("stop")
+    finally:
+        if not released:
+            session._dispatch.release()
+        await asyncio.gather(pulse, stop, return_exceptions=True)
+        router.end_motor_session(session)
+        await clean(owner, router)

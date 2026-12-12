@@ -260,8 +260,9 @@ class NiceConnectionRouter:
         return result
 
     def _read(self, method: str, *args, operation_priority=None, **kwargs):
-        if self._motor_session is not None and method == "read_pairings":
-            return self._motor_session.read_pairings()
+        session = self._motor_session
+        if session is not None and method == "read_pairings":
+            return session.read_pairings()
         priority = (OperationPriority.METADATA if method in {"read_info", "read_info_xml", "read_dmp_info", "read_dmp_indexed"}
                     else OperationPriority.READBACK if method == "read_dmp_value"
                     else OperationPriority.DIAGNOSTIC if method in {"read_logs", "read_t4_logs", "read_groups"}
@@ -430,10 +431,11 @@ class NiceConnectionRouter:
     def read_dmp_indexed(self, group: int, parameter: int, index: int, **kwargs):
         background = kwargs.pop("background", False)
         feedback = kwargs.pop("feedback", False)
-        if feedback and self._motor_session is not None:
+        session = self._motor_session
+        if feedback and session is not None:
             if (group, parameter) != (4, 0x11):
                 raise NiceParameterError("Only current positions are read during motor movement")
-            return self._motor_session.read_position(index)
+            return session.read_position(index)
         return self._read("read_dmp_indexed", group, parameter, index,
                           operation_priority=OperationPriority.READBACK if feedback else OperationPriority.DIAGNOSTIC if background else None, **kwargs)
 
@@ -623,8 +625,9 @@ class NiceConnectionRouter:
 
     def close(self) -> None:
         """Release sessions on their owner without a competing cleanup timeout."""
-        if self._motor_session is not None:
-            self._motor_session.close()
+        session = self._motor_session
+        if session is not None:
+            session.close()
         self._lock.defer_cleanup(self._close_routes)
 
     def _close_routes(self) -> None:
@@ -635,8 +638,9 @@ class NiceConnectionRouter:
     def shutdown(self) -> None:
         """Fence queued work before waiting for the current exchange to finish."""
         self._closed = True
-        if self._motor_session is not None:
-            self._motor_session.close()
+        session = self._motor_session
+        if session is not None:
+            session.close()
         def finalize():
             try:
                 for client in (self._local, self._cloud):

@@ -25,6 +25,9 @@ from .protocol.t4.replies import checked_dmp_reply
 from .scheduler import OperationPriority, SessionScheduler
 
 MAX_PENDING_EXCHANGES = 10
+# Reserve space for the owned Stop and a simultaneous explicit Stop even if a
+# UI inspection adds role reads on top of the movement's normal traffic.
+MAX_PENDING_NONSTOP = MAX_PENDING_EXCHANGES - 2
 REPLY_DEADLINE = 2.0
 
 
@@ -79,7 +82,9 @@ class MotorSession:
                 if guard:
                     guard()
                 with self._state_lock:
-                    if len(self._tickets) >= MAX_PENDING_EXCHANGES:
+                    if len(self._tickets) >= (
+                        MAX_PENDING_EXCHANGES if stop else MAX_PENDING_NONSTOP
+                    ):
                         raise NiceParameterError(
                             "Individual motor response capacity exhausted"
                         )
