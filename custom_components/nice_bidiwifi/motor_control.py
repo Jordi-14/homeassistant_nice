@@ -59,6 +59,7 @@ class _Movement:
     started_at: float | None = None
     last_pulse: float = 0
     metadata: tuple = ()
+    parameters: tuple = ()
     ratio: int | None = None
     limits: tuple = ()
     last_feedback: float = 0
@@ -94,10 +95,24 @@ class MotorControlRuntime:
     def active(self):
         return self.current is not None and self.current.transmitted
 
+    def position_parameters(self):
+        """Use the controller's explicit closing limit when no closing target exists.
+
+        MyNice Pro names 04/13 CTRL_POSITION_MINIMUM_CLOSING and labels its
+        indexed elements per motor. Never invent zero or substitute INFO.min.
+        An advertised 04/19 always takes precedence, even if its GET fails.
+        """
+        repository = self.owner.parameters
+        if repository.info_for(repository.address(4, 0x19)) is not None:
+            return POSITION_PARAMETERS
+        if repository.info_for(repository.address(4, 0x13)) is not None:
+            return (0x11, 0x18, 0x13)
+        return POSITION_PARAMETERS
+
     def metadata(self):
         repository = self.owner.parameters
         return tuple(
-            repository.info_for(repository.address(4, p)) for p in POSITION_PARAMETERS
+            repository.info_for(repository.address(4, p)) for p in self.position_parameters()
         )
 
     @property
@@ -138,7 +153,7 @@ class MotorControlRuntime:
             return None
         observations = [
             repository.observation_for(repository.address(4, p, index=motor))
-            for p in POSITION_PARAMETERS
+            for p in self.position_parameters()
         ]
         if any(
             observation is None
@@ -215,7 +230,7 @@ class MotorControlRuntime:
         if any(
             repository.support_for(repository.address(4, p, index=i), "get")
             is SupportState.UNSUPPORTED
-            for p in POSITION_PARAMETERS
+            for p in self.position_parameters()
             for i in range(self.motor_count)
         ):
             return False
@@ -325,7 +340,10 @@ class MotorControlRuntime:
             raise NiceParameterError(
                 "Motor movement was stopped or its device/session changed"
             )
-        if operation.metadata and operation.metadata != self.metadata():
+        if operation.metadata and (
+            operation.metadata != self.metadata()
+            or operation.parameters != self.position_parameters()
+        ):
             raise NiceParameterError("Motor metadata changed during movement")
         if operation.metadata and not self.profile_supported():
             raise NiceParameterError("Individual motor movement capability was revoked")
@@ -391,13 +409,18 @@ class MotorControlRuntime:
         owner = self.owner
         await owner.position_controller._async_cancel_position_target()
         owner.position_controller._clear_position_simulation()
-        for parameter in POSITION_PARAMETERS:
+        for parameter in (*POSITION_PARAMETERS, 0x13):
+            if parameter == 0x13 and owner.parameters.info_for(owner.parameters.address(4, 0x19)) is not None:
+                continue
             self._context(operation)
             info = await owner.hass.async_add_executor_job(
                 partial(owner.client.read_dmp_info, 4, parameter, preemptible=True)
             )
             self._context(operation)
             if info is None:
+                if parameter in (0x19, 0x13):
+                    owner.parameters.record_info(owner.parameters.address(4, parameter), None)
+                    continue
                 raise NiceParameterError("Fresh individual motor metadata is required")
             owner.parameters.record_info(owner.parameters.address(4, parameter), info)
         if not self.profile_supported():
@@ -407,7 +430,7 @@ class MotorControlRuntime:
         if any(info.function_type == 11 for info in self.metadata()):
             await owner.configuration.async_refresh_ratio(force=True)
         motors = range(min(2, self.motor_count))
-        await self._read(operation, POSITION_PARAMETERS, motors)
+        await self._read(operation, self.position_parameters(), motors)
         positions = [self.position(i) for i in motors]
         if not positions or any(position is None for position in positions):
             raise NiceParameterError(
@@ -437,6 +460,7 @@ class MotorControlRuntime:
         if operation.target == position.percent:
             operation.reason = "already_at_target"
             return False
+        operation.parameters = self.position_parameters()
         operation.metadata = self.metadata()
         operation.ratio = owner.configuration.position_ratio()
         operation.limits = tuple(

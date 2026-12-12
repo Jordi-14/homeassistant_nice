@@ -517,6 +517,21 @@ class NiceBidiDataUpdateCoordinator(
 
     def _track_controller_limits(self, status: NiceBidiStatus) -> None:
         """Flag a sharp drop of the controller open position (runs on the loop)."""
+        # A motor vector is not a whole-gate encoder reference. This also
+        # discards baselines saved before indexed INFO was discovered.
+        core_info = [self.parameters.info_for(self.parameters.address(4, p))
+                     for p in (0x11, 0x18, 0x19)]
+        hints = core_info if all(core_info) else core_info + [
+            self.parameters.info_for(self.parameters.address(4, p)) for p in (0x12, 0x13)
+        ]
+        if any(info is not None and info.indexed and info.array_size != 1 for info in hints):
+            if self._last_open_position is not None:
+                self._last_open_position = None
+                self.tasks.create(self._limits_store.async_save({}), "nice-limits-save")
+            if self.diagnostic_state.limits_changed is not None:
+                self.diagnostic_state.limits_changed = None
+                ir.async_delete_issue(self.hass, DOMAIN, self._limits_issue_id)
+            return
         opened = status.open_position
         baseline = self._last_open_position
         if opened is None:

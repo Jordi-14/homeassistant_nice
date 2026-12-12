@@ -39,6 +39,7 @@ class MotorCover(NiceCoordinatorEntity, CoverEntity):
             "ctrl_position_current",
             "ctrl_position_opening",
             "ctrl_position_closing",
+            "ctrl_position_minimum_closing",
         ):
             self.async_on_remove(self.coordinator.configuration.watch(key))
 

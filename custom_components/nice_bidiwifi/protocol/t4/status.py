@@ -176,9 +176,14 @@ def status_from_dmp_registers(
 ) -> NiceStatus:
     """Build normalized status from parsed controller and OXI registers."""
     state = status_from_register(registers.get("04/01"))
-    current = dmp_uint(registers.get("04/11"))
-    opened = dmp_uint(registers.get("04/18"))
-    closed = dmp_uint(registers.get("04/19"))
+    # Legacy scalar positions are two-byte encoder values. A longer payload
+    # can contain index/value pairs; require INFO rather than concatenate them
+    # into a fictitious whole-gate position before discovery completes.
+    current, opened, closed = (
+        dmp_uint(registers.get(key))
+        if len(dmp_bytes(registers.get(key)) or b"") <= 2 else None
+        for key in ("04/11", "04/18", "04/19")
+    )
     if position_metadata:
         decoded = []
         for key in ("04/11", "04/18", "04/19"):

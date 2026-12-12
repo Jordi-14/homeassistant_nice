@@ -134,3 +134,28 @@ def test_missing_virtual_ratio_is_not_probed_again_on_every_status_tick():
     assert client._read_status_locked().position is None
     assert client._read_status_locked().position is None
     assert sum((group, parameter) == (4, 0x10) for group, parameter, _ in calls) == 1
+
+
+def test_undiscovered_indexed_payload_is_not_a_scalar_position():
+    from custom_components.nice_bidiwifi.protocol.t4.dmp import DmpResponse
+    from custom_components.nice_bidiwifi.protocol.t4.status import (
+        status_from_dmp_registers,
+    )
+    registers = {"04/18": DmpResponse(plain_hex="", group=4, parameter=0x18,
+        operation=0x19, value=bytes.fromhex("01 0c 2c"))}
+    assert status_from_dmp_registers(registers).open_position is None
+
+
+def test_typed_three_byte_scalar_position_remains_supported():
+    from custom_components.nice_bidiwifi.protocol.t4.dmp import DmpResponse
+    from custom_components.nice_bidiwifi.protocol.t4.status import (
+        status_from_dmp_registers,
+    )
+    info = DmpInfo(3, 0, 4, 1, minimum=0, maximum=1000000, step=1)
+    registers = {f"04/{p:02X}": DmpResponse(plain_hex="", group=4, parameter=p,
+        operation=0x19, value=value.to_bytes(3, "big"))
+        for p, value in ((0x11, 100000), (0x18, 200000), (0x19, 0))}
+    status = status_from_dmp_registers(registers,
+        position_metadata={key: info for key in registers})
+    assert status.position == 50
+    assert status.open_position == 200000

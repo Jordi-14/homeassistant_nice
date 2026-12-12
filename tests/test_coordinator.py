@@ -3063,3 +3063,20 @@ async def test_cached_position_warning_does_not_override_fresh_coordinates(hass:
     assert result.position == 50
     assert "Position/Invalid" not in result.registers
     assert "Position/OpenInCurrentUnits" not in result.registers
+
+
+async def test_indexed_motor_limits_clear_a_false_scalar_repair(hass, hass_storage):
+    from custom_components.nice_bidiwifi.protocol.t4.info import DmpInfo
+    _stored_limits(hass_storage, 16735679)
+    instance = await _limits_coordinator(hass)
+    await _limits_poll(instance, 68652)
+    assert _issue(hass) is not None
+    instance.parameters.record_info(instance.parameters.address(4, 0x18),
+        DmpInfo(2, 0, 0x13, 0x81, minimum=0, maximum=65535, step=1, array_size=2))
+    await _limits_poll(instance, 68652)
+    await hass.async_block_till_done()
+    assert instance.controller_limits_changed is None
+    assert instance._last_open_position is None
+    assert _issue(hass) is None
+    assert hass_storage[LIMITS_KEY]["data"] == {}
+    await instance.async_shutdown()

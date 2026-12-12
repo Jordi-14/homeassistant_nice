@@ -22,7 +22,18 @@ value can load after an entity is enabled; absent capability metadata does not
 create a placeholder.
 
 Each motor's percentage comes from its own current, stored open and stored closed
-positions. All three must be complete, comparable indexed numeric readings with
+positions. When `04/19` (closing target) is absent, a compatible indexed `04/13`
+(closing limit, named `CTRL_POSITION_MINIMUM_CLOSING` by MyNice Pro) supplies the
+closed reference. Its actual reported value is used, never an assumed zero or
+an INFO range minimum. A readable `04/19` retains precedence. This fallback does
+not write either limit. The app confirms the parameter's meaning and per-motor
+interpretation; the resulting HA cover still needs hardware validation.
+
+Indexed position bytes are never combined into a whole-gate travel limit. Once
+multi-motor INFO is known, any previously saved scalar baseline and its false
+repair warning are discarded.
+
+All three references must be complete, comparable indexed numeric readings with
 consistent counts and units. Reversed encoder ranges work. Missing values,
 contradictory units and zero-width ranges do not acquire a guessed percentage.
 There is no movement animation, fixed 7000 range or averaging into the main cover.
@@ -164,3 +175,18 @@ validated on hardware. These optional covers are supervised maintenance controls
 equivalence to normal unattended gate operation. Software validation used native
 encoder references and scripted controllers without moving a real gate or
 changing physical controller settings.
+
+## Closing-reference compatibility evidence
+
+MyNice Pro 2.18's `T4Command` catalog distinguishes `CTRL_POSITION_CLOSING`
+(`04/19`, “Closing position”) from `CTRL_POSITION_MINIMUM_CLOSING` (`04/13`,
+“Maximum closing position”). `BaseConfigurationFragment.prependMotorLabel`
+includes both in its motor-specific parameter list. `MoverViewBuilder` builds
+indexed controls from `InfoGetValue.getVectorValues()` and applies the reported
+range and scale. The app does not require `04/19` to display an indexed `04/13`
+control.
+
+Using the closing limit as the HA cover's fallback endpoint is integration
+behavior, not a claim that the app uses this exact fallback algorithm. It remains
+a distinct limit: no automatic copying to `04/19`, parameter write, controller
+relearning, or force adjustment is performed.

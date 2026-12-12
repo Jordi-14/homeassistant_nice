@@ -1177,3 +1177,54 @@ async def test_selected_feedback_becoming_unavailable_at_dispatch_prevents_start
         assert owner.motor_control.last_reason == "movement_error"
     finally:
         await owner.async_shutdown()
+
+
+@pytest.mark.parametrize("closed", [0, 100])
+async def test_mc824h_closing_limit_fallback_supports_motion(hass, monkeypatch, closed):
+    owner = await fixture_owner(hass, monkeypatch)
+    owner.client.closed = {0: closed, 1: closed}
+    owner.client.positions[0] = closed
+    # Fresh MC824H discovery: 04/19 does not exist, 04/13 is indexed.
+    owner.parameters.record_info(owner.parameters.address(4, 0x19), None)
+    original_read = owner.client.read_dmp_indexed
+    owner.client.read_dmp_indexed = lambda g, p, i, **kw: original_read(
+        g, 0x19 if p == 0x13 else p, i, **kw)
+    owner.client.dmp_info.pop((4, 0x19))
+    owner.client.dmp_info[(4, 0x13)] = INFO
+    for p in (0x11, 0x18, 0x13):
+        owner.parameters.record_info(owner.parameters.address(4, p), INFO)
+        for i in range(2):
+            owner.parameters.observe(owner.parameters.address(4, p, index=i),
+                owner.client.read_dmp_indexed(4, p, i))
+    runtime = owner.motor_control
+    assert runtime.position_parameters() == (0x11, 0x18, 0x13)
+    assert runtime.profile_supported()
+    entities = []
+    remove = setup_motor_covers(owner, owner.config_entry, entities.extend)
+    assert len(entities) == 2
+    remove()
+    assert runtime.position(0).closed == closed
+    assert runtime.position(1).percent == 100
+    await runtime.async_move(0, 100)
+    await finished(owner)
+    assert runtime.position(0).percent == 100
+    assert owner.client.motor_calls[-1] == (0, "stop")
+    assert owner.client.positions[1] == 1000
+    assert not owner.client.dmp_writes
+    await owner.async_shutdown()
+
+
+async def test_explicit_closing_target_is_preferred_over_closing_limit(hass, monkeypatch):
+    owner = await fixture_owner(hass, monkeypatch)
+    owner.parameters.record_info(owner.parameters.address(4, 0x13), INFO)
+    assert owner.motor_control.position_parameters() == (0x11, 0x18, 0x19)
+    await owner.async_shutdown()
+
+
+async def test_closing_fallback_rejects_mismatched_motor_count(hass, monkeypatch):
+    owner = await fixture_owner(hass, monkeypatch)
+    owner.parameters.record_info(owner.parameters.address(4, 0x19), None)
+    owner.parameters.record_info(owner.parameters.address(4, 0x13), replace(INFO, array_size=1))
+    assert not owner.motor_control.profile_supported()
+    assert owner.motor_control.position(0) is None
+    await owner.async_shutdown()
