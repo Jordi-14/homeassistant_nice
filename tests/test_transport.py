@@ -779,3 +779,78 @@ def test_legacy_local_tls_does_not_relax_for_other_handshake_errors(
     with pytest.raises(ssl.SSLError, match="certificate failure"):
         LegacyLanTlsTransport.connect("192.0.2.10", 443, 10.0)
     assert attempts == [1]
+
+
+def test_split_exchange_retiring_reader_cannot_strand_a_new_request(monkeypatch):
+    """The idle reader may still be finalizing when another request is sent."""
+    socket = QueueSocket()
+    dispatcher = ResponseDispatcher(SocketFrameTransport(socket))
+    retired = threading.Event()
+    release = threading.Event()
+    original = dispatcher._read_frames
+
+    def read_frames():
+        original()
+        if not retired.is_set():
+            retired.set()
+            assert release.wait(2)
+
+    monkeypatch.setattr(dispatcher, "_read_frames", read_frames)
+    try:
+        first = dispatcher.begin_exchange(frame_xml('<Request type="INFO" id="1"/>'),
+            expected_type="INFO", expected_id=1, timeout=1)
+        one = frame_xml('<Response type="INFO" id="1"/>')
+        socket.feed(one)
+        assert first.result() == [one]
+        assert retired.wait(1)
+        second = dispatcher.begin_exchange(frame_xml('<Request type="INFO" id="2"/>'),
+            expected_type="INFO", expected_id=2, timeout=1)
+        two = frame_xml('<Response type="INFO" id="2"/>')
+        socket.feed(two)
+        assert second.result() == [two]
+    finally:
+        release.set()
+        dispatcher.close()
+
+
+def test_split_exchange_response_survives_an_unsolicited_frame_burst():
+    socket = QueueSocket()
+    dispatcher = ResponseDispatcher(SocketFrameTransport(socket))
+    events = []
+    dispatcher.add_event_callback(events.append)
+    try:
+        ticket = dispatcher.begin_exchange(frame_xml('<Request type="INFO" id="1"/>'),
+            expected_type="INFO", expected_id=1, timeout=2)
+        response = frame_xml('<Response type="INFO" id="1"/>')
+        socket.feed(response + b''.join(frame_xml(f'<Response type="CHANGE" id="{i}"/>')
+                                       for i in range(100, 300)))
+        deadline = time.monotonic() + 2
+        while len(events) < 200 and time.monotonic() < deadline:
+            time.sleep(.005)
+        assert len(events) == 200
+        frames = ticket.result()
+        assert response in frames
+        assert len(frames) <= 64
+    finally:
+        dispatcher.close()
+
+
+def test_split_exchange_rejects_duplicate_ids_and_has_bounded_capacity():
+    socket = QueueSocket()
+    dispatcher = ResponseDispatcher(SocketFrameTransport(socket))
+    tickets = []
+    try:
+        for i in range(32):
+            tickets.append(dispatcher.begin_exchange(frame_xml(f'<Request type="INFO" id="{i}"/>'),
+                expected_type="INFO", expected_id=i, timeout=2))
+        with pytest.raises(OSError, match='Too many'):
+            dispatcher.begin_exchange(b'not sent', expected_type="INFO", expected_id=99, timeout=2)
+        assert len(socket.sent) == 32
+        tickets[0].cancel()
+        with pytest.raises(ValueError, match='Duplicate'):
+            dispatcher.begin_exchange(b'not sent', expected_type="INFO", expected_id=1, timeout=2)
+        assert len(socket.sent) == 32
+    finally:
+        for ticket in tickets:
+            ticket.cancel()
+        dispatcher.close()

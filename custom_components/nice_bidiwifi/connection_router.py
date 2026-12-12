@@ -12,6 +12,8 @@ from .client import NiceBidiAuthError, NiceBidiClient, NiceBidiConnectionError
 from .connection import NiceConnectionHealth, NiceConnectionRoute, NiceRouteState
 from .errors import (
     RUNTIME_RETRYABLE_CONNECT_ERROR_CODES,
+    NiceReadPreemptedError,
+    NiceParameterError,
     is_unsupported_request_error,
     is_request_rejection,
     nice_error_code,
@@ -58,6 +60,7 @@ class NiceConnectionRouter:
         self._deadline_clock = deadline_clock
         self._command_timeout = command_timeout
         self._closed = False
+        self._motor_session = None
         self._shutdown_complete = threading.Event()
         self._waiting_commands = 0
         self._waiting_commands_lock = threading.Lock()
@@ -257,6 +260,8 @@ class NiceConnectionRouter:
         return result
 
     def _read(self, method: str, *args, operation_priority=None, **kwargs):
+        if self._motor_session is not None and method == "read_pairings":
+            return self._motor_session.read_pairings()
         priority = (OperationPriority.METADATA if method in {"read_info", "read_info_xml", "read_dmp_info", "read_dmp_indexed"}
                     else OperationPriority.READBACK if method == "read_dmp_value"
                     else OperationPriority.DIAGNOSTIC if method in {"read_logs", "read_t4_logs", "read_groups"}
@@ -264,6 +269,8 @@ class NiceConnectionRouter:
         if operation_priority is not None:
             priority = operation_priority
         with self._lock.hold(priority):
+            if self._motor_session is not None:
+                raise NiceReadPreemptedError("Read deferred during individual motor movement")
             if self._mode is ConnectionMode.LOCAL_ONLY:
                 return self._call(NiceConnectionRoute.LOCAL, method, *args, **kwargs)
             if self._mode is ConnectionMode.CLOUD_ONLY:
@@ -370,6 +377,8 @@ class NiceConnectionRouter:
             priority = operation_priority
         self._acquire_for_command(priority=priority, timeout=self._command_timeout)
         try:
+            if self._motor_session is not None:
+                raise NiceParameterError("Other writes are deferred during individual motor movement")
             original_guard = kwargs.pop("before_dispatch", None)
             def dispatch_guard():
                 if self._closed or self._deadline_clock() >= deadline:
@@ -421,6 +430,10 @@ class NiceConnectionRouter:
     def read_dmp_indexed(self, group: int, parameter: int, index: int, **kwargs):
         background = kwargs.pop("background", False)
         feedback = kwargs.pop("feedback", False)
+        if feedback and self._motor_session is not None:
+            if (group, parameter) != (4, 0x11):
+                raise NiceParameterError("Only current positions are read during motor movement")
+            return self._motor_session.read_position(index)
         return self._read("read_dmp_indexed", group, parameter, index,
                           operation_priority=OperationPriority.READBACK if feedback else OperationPriority.DIAGNOSTIC if background else None, **kwargs)
 
@@ -503,7 +516,36 @@ class NiceConnectionRouter:
     def send_dep_action(self, action: str, *, before_dispatch: Callable[[], None] | None = None) -> None:
         self._write("send_dep_action", action, before_dispatch=before_dispatch)
 
-    def send_motor_action(self, motor: int, direction: str, *, before_dispatch=None, on_dispatch=None):
+    def open_motor_session(self, expected_scope, *, before_dispatch):
+        """Reserve the connected route after preflight, without reconnecting."""
+        from .motor_session import MotorSession
+        with self._lock.hold(OperationPriority.CONTROL):
+            if self._closed or self._motor_session is not None:
+                raise NiceParameterError("Individual motor session cannot be opened")
+            before_dispatch()
+            if self.access_session_scope != expected_scope:
+                raise NiceParameterError("Motor session changed before reservation")
+            route = self._selected
+            client = self._client(route)
+            def validate():
+                if self._closed or self._selected is not route or self.access_session_scope != expected_scope:
+                    raise NiceParameterError("Motor route or session changed")
+            session = MotorSession(client, validate)
+            session._validate()
+            self._motor_session = session
+            return session
+
+    def end_motor_session(self, session):
+        session.close()
+        with self._lock.hold(OperationPriority.STOP, allow_closed=True):
+            if self._motor_session is session:
+                self._motor_session = None
+
+    def send_motor_action(self, motor: int, direction: str, *, before_dispatch=None, on_dispatch=None, on_sent=None):
+        session = self._motor_session
+        if session is not None:
+            return session.send_motor_action(motor, direction, before_dispatch=before_dispatch,
+                                            on_dispatch=on_dispatch, on_sent=on_sent)
         return self._write("send_motor_action", motor, direction, before_dispatch=before_dispatch,
                            **({"on_dispatch": on_dispatch} if on_dispatch is not None else {}),
                            operation_priority=OperationPriority.STOP if direction == "stop" else OperationPriority.CONTROL)
@@ -581,6 +623,8 @@ class NiceConnectionRouter:
 
     def close(self) -> None:
         """Release sessions on their owner without a competing cleanup timeout."""
+        if self._motor_session is not None:
+            self._motor_session.close()
         self._lock.defer_cleanup(self._close_routes)
 
     def _close_routes(self) -> None:
@@ -591,6 +635,8 @@ class NiceConnectionRouter:
     def shutdown(self) -> None:
         """Fence queued work before waiting for the current exchange to finish."""
         self._closed = True
+        if self._motor_session is not None:
+            self._motor_session.close()
         def finalize():
             try:
                 for client in (self._local, self._cloud):

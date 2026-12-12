@@ -139,8 +139,16 @@ class MotorClient(FakeClient):
         ]
         return bytes([index]) + mapping[index].to_bytes(2, "big")
 
+    def open_motor_session(self, scope, *, before_dispatch):
+        from types import SimpleNamespace
+        before_dispatch()
+        return SimpleNamespace(report=lambda: {"scripted": True})
+
+    def end_motor_session(self, session):
+        pass
+
     def send_motor_action(
-        self, motor, direction, *, before_dispatch=None, on_dispatch=None
+        self, motor, direction, *, before_dispatch=None, on_dispatch=None, on_sent=None
     ):
         if self.before_send:
             self.before_send(motor, direction)
@@ -149,6 +157,8 @@ class MotorClient(FakeClient):
         if on_dispatch:
             on_dispatch()
         self.motor_calls.append((motor, direction))
+        if on_sent:
+            on_sent()
         if direction == "stop":
             if self.fail_stop:
                 raise NiceBidiConnectionError("Stop acknowledgement lost")
@@ -799,7 +809,7 @@ async def test_authentication_is_renewed_during_longer_moves_and_role_revocation
         )
         await finished(owner)
         assert owner.client.motor_calls == [(0, "open"), (0, "stop")]
-        assert owner.motor_control.last_error == "NiceParameterError"
+        assert owner.motor_control.last_error == "NicePermissionError"
     finally:
         await owner.async_shutdown()
 
@@ -882,7 +892,9 @@ async def test_watchdog_queues_stop_even_if_start_acknowledgement_is_still_infli
         release.set()
         await asyncio.gather(request, return_exceptions=True)
         await finished(owner)
-        assert owner.client.motor_calls == [(0, "open"), (0, "stop")]
+        # Repeats may now be transmitted while the first ACK is pending.
+        assert 1 <= owner.client.motor_calls.count((0, "open")) <= motor_control.MAX_PENDING_PULSES
+        assert owner.client.motor_calls[-1] == (0, "stop")
         assert owner.motor_control.last_reason == "watchdog"
     finally:
         release.set()
@@ -1099,7 +1111,9 @@ async def test_reversal_snapshot_blocks_keepalive_while_peer_read_is_pending(has
         return result
 
     def block_peer(parameter, index):
-        if parameter == 0x11 and index == 1 and selected_observed.is_set():
+        if parameter == 0x11 and index == 0 and owner.motor_control.active:
+            assert peer_blocked.wait(1)
+        if parameter == 0x11 and index == 1 and owner.motor_control.active:
             peer_blocked.set()
             assert release_peer.wait(2)
 
@@ -1126,7 +1140,8 @@ async def test_reversal_snapshot_blocks_keepalive_while_peer_read_is_pending(has
         )
         release_peer.set()
         await finished(owner)
-        assert owner.motor_control.last_reason == "movement_error"
+        assert owner.motor_control.last_reason in {"movement_error", "feedback_error"}
+        assert "reversed" in owner.motor_control.last_error_detail.lower()
         assert owner.motor_control.last_error == "NiceParameterError"
     finally:
         allow_keepalive.set()
@@ -1154,7 +1169,7 @@ async def test_selected_feedback_becoming_unavailable_at_dispatch_prevents_start
             return None
         return original_position(motor)
 
-    def send(motor, direction, *, before_dispatch=None, on_dispatch=None):
+    def send(motor, direction, *, before_dispatch=None, on_dispatch=None, on_sent=None):
         def dispatched():
             dispatch_state.dispatching = direction != "stop"
             try:
@@ -1164,7 +1179,7 @@ async def test_selected_feedback_becoming_unavailable_at_dispatch_prevents_start
                 dispatch_state.dispatching = False
                 dispatch_state.unavailable = False
 
-        return original_send(motor, direction, before_dispatch=before_dispatch, on_dispatch=dispatched)
+        return original_send(motor, direction, before_dispatch=before_dispatch, on_dispatch=dispatched, on_sent=on_sent)
 
     monkeypatch.setattr(owner.motor_control, "_context", context)
     monkeypatch.setattr(owner.motor_control, "position", position)

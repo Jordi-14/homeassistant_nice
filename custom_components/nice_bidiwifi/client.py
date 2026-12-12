@@ -1648,19 +1648,7 @@ class NiceBidiClient:
         dendpoint: int,
         tout_ms: int,
     ) -> tuple[bytes, list[bytes]]:
-        key = _random_t4_key()
-        encrypted = _xor_sha256(plain_payload, key)
-        encrypted_b64 = base64.b64encode(encrypted).decode("ascii")
-        key_b64 = base64.b64encode(key).decode("ascii")
-        body = (
-            '<Interface id="1">\r\n'
-            f'<Protocol tout="{tout_ms}">{protocol}</Protocol>\r\n'
-            f"<DAddress>{daddr:02X}</DAddress>\r\n"
-            f"<DEndpoint>{dendpoint:02X}</DEndpoint>\r\n"
-            f'<T4 id="1" len="{len(encrypted_b64)}" key="{key_b64}" '
-            f'DAddress="{daddr}" DEndpoint="{dendpoint}">{encrypted_b64}</T4>\r\n'
-            "</Interface>\r\n"
-        )
+        body = self._t4_request_body(protocol, plain_payload, daddr, dendpoint, tout_ms)
         response = self._signed_exchange_locked("T4_REQUEST", body)
         plains = self._decrypt_t4_payloads(response)
         _LOGGER.debug(
@@ -1671,6 +1659,24 @@ class NiceBidiClient:
             len(plains),
         )
         return response, plains
+
+    @staticmethod
+    def _t4_request_body(protocol, plain_payload, daddr, dendpoint, tout_ms):
+        """Build the same envelope for synchronous and motor-session exchanges."""
+        key = _random_t4_key()
+        encrypted = _xor_sha256(plain_payload, key)
+        encrypted_b64 = base64.b64encode(encrypted).decode("ascii")
+        key_b64 = base64.b64encode(key).decode("ascii")
+        timeout_attribute = f' tout="{tout_ms}"' if tout_ms is not None else ""
+        return (
+            '<Interface id="1">\r\n'
+            f'<Protocol{timeout_attribute}>{protocol}</Protocol>\r\n'
+            f"<DAddress>{daddr:02X}</DAddress>\r\n"
+            f"<DEndpoint>{dendpoint:02X}</DEndpoint>\r\n"
+            f'<T4 id="1" len="{len(encrypted_b64)}" key="{key_b64}" '
+            f'DAddress="{daddr}" DEndpoint="{dendpoint}">{encrypted_b64}</T4>\r\n'
+            "</Interface>\r\n"
+        )
 
     def _decrypt_t4_payloads(self, response: bytes) -> list[bytes]:
         return _decrypt_t4_payloads_from_frame(response)

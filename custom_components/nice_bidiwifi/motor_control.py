@@ -25,6 +25,7 @@ PROGRESS_TIMEOUT = 3.0
 MAX_TRAVEL_SECONDS = 60.0
 AUTH_REFRESH_SECONDS = 10.0
 POSITION_PARAMETERS = (0x11, 0x18, 0x19)
+MAX_PENDING_PULSES = 4
 
 
 class _TargetReached(NiceParameterError):
@@ -60,6 +61,9 @@ class _Movement:
     last_pulse: float = 0
     metadata: tuple = ()
     parameters: tuple = ()
+    channel: object | None = None
+    pulses: set = field(default_factory=set)
+    authentication: asyncio.Task | None = None
     ratio: int | None = None
     limits: tuple = ()
     last_feedback: float = 0
@@ -77,6 +81,10 @@ class MotorControlRuntime:
         self.current = None
         self.closing = False
         self.last_error = None
+        self.last_error_detail = None
+        self.last_error_code = None
+        self.last_error_layer = None
+        self.last_timing = None
         self.last_reason = None
         self.last_stop = None
         self.unconfirmed_stops = set()
@@ -470,65 +478,96 @@ class MotorControlRuntime:
         operation.last_progress = time.monotonic()
         return True
 
-    async def _feedback(self, operation):
+    def _record_error(self, operation, error):
+        operation.error = error
+        cause = error.__cause__ or error
+        self.last_error = type(cause).__name__
+        self.last_error_code = getattr(cause, "code", None)
+        self.last_error_layer = getattr(cause, "layer", None)
+        # Only our fixed validation messages are exposed, never raw XML/network
+        # exceptions that can include credentials or device identifiers.
+        self.last_error_detail = str(cause) if isinstance(cause, NiceParameterError) else None
+
+    async def _motor_feedback(self, operation, motor):
         try:
             while not operation.cancelled.is_set():
-                await self._read(
-                    operation, (0x11,), range(min(2, self.motor_count)), feedback=True
-                )
-                position = self.position(operation.motor)
+                await self._read(operation, (0x11,), (motor,), feedback=True)
+                position = self.position(motor)
                 if position is None:
                     raise NiceParameterError("Invalid motor feedback")
-                operation.last_feedback = position.captured
-                if self.motor_count > 1:
-                    peer = self.position(1 - operation.motor)
-                    if (
-                        peer is None
-                        or abs(peer.measured_percent - operation.peer) > 0.5
-                    ):
-                        raise NiceParameterError(
-                            "The other motor moved; individual movement interrupted"
-                        )
-                if self._reached(operation, position.measured_percent):
-                    self.request_stop("target_reached")
-                    return
-                delta = position.measured_percent - operation.best_position
-                progress = delta if operation.direction == "open" else -delta
-                if progress < -0.5:
-                    raise NiceParameterError("Motor reversed; movement interrupted")
-                if progress > 0:
-                    operation.best_position = position.measured_percent
-                    operation.last_progress = time.monotonic()
-                if (
-                    operation.transmitted
-                    and time.monotonic() - operation.last_progress > PROGRESS_TIMEOUT
-                ):
-                    raise NiceParameterError(
-                        "Motor stopped progressing; no movement restart attempted"
-                    )
+                if motor != operation.motor:
+                    if abs(position.measured_percent - operation.peer) > 0.5:
+                        raise NiceParameterError("The other motor moved; individual movement interrupted")
+                else:
+                    operation.last_feedback = position.captured
+                    if self._reached(operation, position.measured_percent):
+                        self.request_stop("target_reached")
+                        return
+                    delta = position.measured_percent - operation.best_position
+                    progress = delta if operation.direction == "open" else -delta
+                    if progress < -0.5:
+                        raise NiceParameterError("Motor reversed; movement interrupted")
+                    if progress > 0:
+                        operation.best_position = position.measured_percent
+                        operation.last_progress = time.monotonic()
+                    if operation.transmitted and time.monotonic() - operation.last_progress > PROGRESS_TIMEOUT:
+                        raise NiceParameterError("Motor stopped progressing; no movement restart attempted")
                 try:
                     await asyncio.wait_for(operation.wake.wait(), FEEDBACK_INTERVAL)
                 except TimeoutError:
                     pass
         except Exception as error:
             if not operation.cancelled.is_set():
-                operation.error = error
+                self._record_error(operation, error)
                 self.request_stop("feedback_error")
 
-    async def _wire(self, motor, direction, guard, *, on_dispatch=None):
+    async def _feedback(self, operation):
+        await asyncio.gather(*(self._motor_feedback(operation, motor)
+                               for motor in range(min(2, self.motor_count))))
+
+    async def _refresh_authority(self, operation):
+        try:
+            while not operation.cancelled.is_set():
+                try:
+                    await asyncio.wait_for(operation.wake.wait(), AUTH_REFRESH_SECONDS)
+                    return
+                except TimeoutError:
+                    pass
+                self._context(operation)
+                await self.owner.access.async_refresh()
+                self._context(operation)
+                self.owner.access.require_admin()
+        except Exception as error:
+            if not operation.cancelled.is_set():
+                self._record_error(operation, error)
+                self.request_stop("authority_error")
+
+    async def _wire(self, motor, direction, guard, *, on_dispatch=None, on_sent=None):
         command = NiceCommand(f"motor_m{motor + 1}_{direction}", CommandKind.T4_ACTION)
-        task = asyncio.create_task(
-            self.owner._async_execute_command(
-                command,
-                partial(
-                    self.owner.client.send_motor_action,
-                    motor,
-                    direction,
-                    before_dispatch=guard,
-                    **({"on_dispatch": on_dispatch} if on_dispatch is not None else {}),
-                ),
-            )
+        operation = partial(
+            self.owner.client.send_motor_action, motor, direction, before_dispatch=guard,
+            **({"on_dispatch": on_dispatch} if on_dispatch is not None else {}),
+            **({"on_sent": on_sent} if on_sent is not None else {}),
         )
+        async def execute():
+            if self.current is None or self.current.channel is None:
+                return await self.owner._async_execute_command(command, operation)
+            # Keep the pinned session alive long enough to attempt Stop after
+            # an unknown acknowledgement. No reconnect or replay on failure.
+            started = time.monotonic()
+            movement = self.current
+            def publish():
+                return direction == "stop" or (self.current is movement and not movement.cancelled.is_set())
+            try:
+                result = await self.owner.command_executor.execute(command, operation, record_result=False)
+            except Exception as error:
+                if publish():
+                    self.owner._store_failed_command(command, started, error)
+                raise
+            if publish():
+                self.owner._store_accepted_command(command, started, result=result)
+            return result
+        task = asyncio.create_task(execute())
         cancelled = False
         while not task.done():
             try:
@@ -563,14 +602,17 @@ class MotorControlRuntime:
                     and now - operation.last_feedback > FEEDBACK_MAX_AGE
                 ):
                     raise NiceParameterError("Motor feedback deadline expired")
+                if operation.transmitted and self.motor_count > 1:
+                    peer = self.position(1 - operation.motor)
+                    if peer is None or now - peer.captured > FEEDBACK_MAX_AGE:
+                        raise NiceParameterError("Other motor feedback deadline expired")
                 if (
                     operation.transmitted
                     and now - operation.last_progress > PROGRESS_TIMEOUT
                 ):
                     raise NiceParameterError("Motor progress deadline expired")
             except (NiceBidiError, HomeAssistantError) as error:
-                operation.error = error
-                self.last_error = type(error).__name__
+                self._record_error(operation, error)
                 self.request_stop("watchdog")
                 return
             try:
@@ -587,8 +629,12 @@ class MotorControlRuntime:
         try:
             if not await self._prepare(operation):
                 return
+            operation.channel = await owner.hass.async_add_executor_job(partial(
+                owner.client.open_motor_session, operation.scope,
+                before_dispatch=lambda: self._context(operation)))
+            self._context(operation)
             operation.started_at = time.monotonic()
-            authenticated_at = operation.started_at
+            operation.authentication = asyncio.create_task(self._refresh_authority(operation))
             feedback = asyncio.create_task(self._feedback(operation))
             watchdog = asyncio.create_task(self._watchdog(operation))
             while not operation.cancelled.is_set():
@@ -598,9 +644,6 @@ class MotorControlRuntime:
                     and now - operation.started_at > MAX_TRAVEL_SECONDS
                 ):
                     raise NiceParameterError("Motor movement reached its time limit")
-                if now - authenticated_at >= AUTH_REFRESH_SECONDS:
-                    await owner.access.async_refresh()
-                    authenticated_at = time.monotonic()
                 expires = time.monotonic() + min(
                     max(0.5, HEARTBEAT_SECONDS * 2), FEEDBACK_MAX_AGE
                 )
@@ -621,6 +664,8 @@ class MotorControlRuntime:
                             raise NiceParameterError(
                                 "Motor command or feedback expired before dispatch"
                             )
+                        if operation.transmitted and time.monotonic() - operation.last_pulse > max(0.5, HEARTBEAT_SECONDS * 2):
+                            raise NiceParameterError("Motor heartbeat deadline expired; no restart attempted")
                         best_position = operation.best_position
                         position = self.position(operation.motor)
                         if position is None or best_position is None:
@@ -664,11 +709,36 @@ class MotorControlRuntime:
                     operation.transmitted = True
                     operation.last_pulse = now
 
-                await self._wire(
-                    operation.motor, operation.direction, guard, on_dispatch=dispatched
-                )
-                operation.ready.set()
-                owner.async_update_listeners()
+                if len(operation.pulses) >= MAX_PENDING_PULSES:
+                    raise NiceParameterError("Too many unacknowledged motor commands; movement interrupted")
+                sent = asyncio.Event()
+                loop = asyncio.get_running_loop()
+                pulse = asyncio.create_task(self._wire(
+                    operation.motor, operation.direction, guard, on_dispatch=dispatched,
+                    on_sent=lambda loop=loop, sent=sent: loop.call_soon_threadsafe(sent.set)))
+                operation.pulses.add(pulse)
+                def completed(task):
+                    operation.pulses.discard(task)
+                    if task.cancelled():
+                        return
+                    error = task.exception()
+                    if error is None:
+                        operation.ready.set()
+                        owner.async_update_listeners()
+                    elif not operation.cancelled.is_set():
+                        cause = error.__cause__ or error
+                        if isinstance(cause, _TargetReached):
+                            self.request_stop("target_reached")
+                        else:
+                            self._record_error(operation, error)
+                            self.request_stop("movement_error")
+                pulse.add_done_callback(completed)
+                sent_wait = asyncio.create_task(sent.wait())
+                try:
+                    await asyncio.wait((pulse, sent_wait), return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    sent_wait.cancel()
+                    await asyncio.gather(sent_wait, return_exceptions=True)
                 try:
                     await asyncio.wait_for(
                         operation.wake.wait(),
@@ -692,8 +762,7 @@ class MotorControlRuntime:
             ):
                 self.request_stop("target_reached")
             else:
-                operation.error = error
-                self.last_error = type(error.__cause__ or error).__name__
+                self._record_error(operation, error)
                 self.request_stop("movement_error")
         finally:
             cleanup = asyncio.create_task(self._finish(operation, feedback, watchdog))
@@ -712,6 +781,10 @@ class MotorControlRuntime:
             await asyncio.gather(feedback, return_exceptions=True)
         if watchdog is not None:
             await asyncio.gather(watchdog, return_exceptions=True)
+        if operation.authentication is not None:
+            await asyncio.gather(operation.authentication, return_exceptions=True)
+        if operation.pulses:
+            await asyncio.gather(*tuple(operation.pulses), return_exceptions=True)
         try:
             if stop is not None:
                 try:
@@ -731,12 +804,18 @@ class MotorControlRuntime:
         finally:
             await asyncio.shield(self._stops_done.wait())
             self.last_reason = operation.reason
-            self.current = None
-            operation.done.set()
-            operation.ready.set()
-            owner.async_update_listeners()
-            if not self.closing and not owner.observations.closed:
-                owner._request_refresh_in_background()
+            try:
+                if operation.channel is not None:
+                    self.last_timing = operation.channel.report()
+                    await owner.hass.async_add_executor_job(
+                        owner.client.end_motor_session, operation.channel)
+            finally:
+                self.current = None
+                operation.done.set()
+                operation.ready.set()
+                owner.async_update_listeners()
+                if not self.closing and not owner.observations.closed:
+                    owner._request_refresh_in_background()
 
     async def async_move(self, motor, target):
         if (
@@ -759,6 +838,9 @@ class MotorControlRuntime:
             )
             self.current = operation
             self.last_error = None
+            self.last_error_detail = None
+            self.last_error_code = None
+            self.last_error_layer = None
             self.owner.tasks.create(
                 self._run(operation), f"nice-motor-m{motor + 1}-movement"
             )
@@ -836,6 +918,11 @@ class MotorControlRuntime:
             "busy": self.busy,
             "last_reason": self.last_reason,
             "last_error": self.last_error,
+            "last_error_detail": self.last_error_detail,
+            "last_error_code": self.last_error_code,
+            "last_error_layer": self.last_error_layer,
+            "timing": operation.channel.report() if operation and operation.channel else self.last_timing,
+            "maximum_pending_pulses": MAX_PENDING_PULSES,
             "last_stop": self.last_stop,
             "unconfirmed_stops": [
                 f"M{motor + 1}" for motor in sorted(self.unconfirmed_stops)

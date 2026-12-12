@@ -1,4 +1,4 @@
-# Individual motor covers: 0.9.1b6
+# Individual motor covers: 0.9.1b7
 
 This beta adds optional individual motor covers and capability-based parameter
 entity discovery. It includes all parameter interpretation and permission-refresh
@@ -77,10 +77,24 @@ Before starting, the integration refreshes motor INFO, current positions and
 limits, checks that both leaves are stationary, and obtains fresh administrator
 and menu evidence. It takes ownership of one individual movement at a time.
 
-The native Pro commands are manual hold-to-run commands. The server maintains the
-selected command at roughly the app's 400 ms cadence while a separate feedback
-reader checks the selected motor and its peer. This is a new HA-owned movement
-watcher, not an assertion that the controller provides an individual automatic
+The native Pro commands are manual hold-to-run commands. MyNice Pro's mover
+sends on touch-down and repeats every 400 ms during a long press, using an
+asynchronous DEP send. The configuration mover reads current position after
+release and Stop. HA's percentage target needs feedback while moving, so its
+movement watcher also reads each motor independently during the move.
+
+From b7, a movement reserves its already authenticated route. Signing and frame
+transmission are serialized, but replies are matched by NHK request ID outside
+the send lock. A slow GET or earlier acknowledgement no longer blocks the next
+400 ms repeat or Stop. Up to four repeats may await acknowledgement; exhausting
+that bound stops the operation instead of building a command backlog. The app's
+default DEP timeout is used separately from the configured DMP GET timeout.
+
+Ordinary status/diagnostic/menu scans and configuration writes are deferred during
+this reservation. Both motor feedback readers, periodic role verification and
+the unsolicited-event reader remain active. A slow peer cannot delay processing
+a selected motor's target or reversal. This is a new HA-owned movement watcher,
+not an assertion that the controller provides an individual automatic
 run-to-position command. There is no browser press/release dependency.
 
 The watcher requests the motor's native Stop when it reaches or crosses the
@@ -88,7 +102,12 @@ requested position, receives a controller terminal stop/intervention or
 obstruction, reverses direction, loses fresh feedback, stops progressing,
 observes peer movement, changes session/metadata/limits, loses authority, reaches
 the travel deadline or is interrupted. There is no automatic restart after one
-of these conditions and no replay after an uncertain command response.
+of these conditions and no retry of a rejected or failed command. Repeats while
+an earlier acknowledgement is still pending are intentional hold-to-run traffic,
+not a retry of the same request. A rejection or expired reply stops the sequence.
+Stop takes the next available frame-send slot, without waiting for older replies.
+The session is drained before another movement can start; route fallback and
+reauthentication are not attempted underneath a movement.
 
 The default limits are 2 seconds for feedback age, 3 seconds without progress and
 60 seconds for an individual operation. Administrator role is rechecked during
@@ -139,7 +158,7 @@ setting controls the action sequence; it is not a verified motor-routing selecto
 
 ## Install and first comparison
 
-1. Select **v0.9.1b6** in HACS with prereleases enabled, install and restart HA.
+1. Select **v0.9.1b7** in HACS with prereleases enabled, install and restart HA.
 2. Keep the existing entry and controller settings. On a two-motor controller,
    use an administrator account and enable Pro controls. Allow the initial
    metadata reads to complete.
@@ -190,3 +209,27 @@ Using the closing limit as the HA cover's fallback endpoint is integration
 behavior, not a claim that the app uses this exact fallback algorithm. It remains
 a distinct limit: no automatic copying to `04/19`, parameter write, controller
 relearning, or force adjustment is performed.
+
+## Timing validation in b7
+
+Tests run the movement runtime through the real NHK signing, request envelope,
+router, response dispatcher and socket I/O lock against a synthetic controller.
+They inject 650 ms and 1,050 ms GET/acknowledgement delays for both M1 and M2, and
+check that the nominal 400 ms repeats remain independent of those waits. Other
+cases cover wrong IDs and motor indices, missing/out-of-order acknowledgements,
+Stop while replies are pending, rejection, role revocation, session change,
+cancellation and shutdown. A controlled reader-retirement race and event burst
+also verify that reply correlation survives overlapping waits.
+
+These tests do not establish the MC824H's exact keepalive tolerance or prove
+continuous physical movement on a particular installation. Real network writes
+can still stall; a missed heartbeat deadline stops the operation rather than
+sending a delayed restart. Feedback remains limited to two seconds, progress to
+three seconds, and travel to 60 seconds. Network failures can prevent Stop.
+
+Integration diagnostics include `motor_control.timing` for the current or most
+recent movement: pulse/reply counts, peak pending exchanges, maximum dispatch
+queue wait, reply latency and pulse gap. `last_error_detail` contains fixed
+validation messages, with error layer/code separately; raw replies and private
+identifiers are not included. Please capture these diagnostics promptly if a
+short supervised movement stalls or stops unexpectedly.
