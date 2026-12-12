@@ -523,10 +523,7 @@ async def test_stop_has_reserved_response_capacity_when_inspections_fill_slots(
     session = router.open_motor_session(
         router.access_session_scope, before_dispatch=lambda: None
     )
-    reads = [
-        asyncio.create_task(hass.async_add_executor_job(session.read_pairings))
-        for _ in range(8)
-    ]
+    reads = [hass.async_add_executor_job(session.read_pairings) for _ in range(8)]
     try:
         await wait_for(
             lambda: len([d for _, _, d in transport.trace if d[0] == "role"]) == 8
@@ -557,14 +554,10 @@ async def test_queued_stop_precedes_and_fences_a_queued_repeat(hass, monkeypatch
         if cancelled.is_set():
             raise NiceParameterError("Movement was cancelled before transmission")
 
-    pulse = asyncio.create_task(
-        hass.async_add_executor_job(
-            lambda: session.send_motor_action(0, "open", before_dispatch=guard)
-        )
+    pulse = hass.async_add_executor_job(
+        lambda: session.send_motor_action(0, "open", before_dispatch=guard)
     )
-    stop = asyncio.create_task(
-        hass.async_add_executor_job(lambda: session.send_motor_action(0, "stop"))
-    )
+    stop = hass.async_add_executor_job(lambda: session.send_motor_action(0, "stop"))
     released = False
     try:
         await wait_for(lambda: session._dispatch.diagnostics()["pending"] == 2)
