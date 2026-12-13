@@ -130,6 +130,7 @@ class MotorClient(FakeClient):
         self.before_read = None
         self.fail_start = False
         self.fail_stop = False
+        self._motor_send_lock = threading.RLock()
 
     def read_dmp_indexed(self, group, parameter, index, **kwargs):
         if self.before_read:
@@ -152,25 +153,26 @@ class MotorClient(FakeClient):
     ):
         if self.before_send:
             self.before_send(motor, direction)
-        if before_dispatch:
-            before_dispatch()
-        if on_dispatch:
-            on_dispatch()
-        self.motor_calls.append((motor, direction))
-        if on_sent:
-            on_sent()
-        if direction == "stop":
-            if self.fail_stop:
-                raise NiceBidiConnectionError("Stop acknowledgement lost")
-        else:
-            if self.fail_start:
-                raise NiceBidiConnectionError("Start acknowledgement lost")
-            delta = self.step if direction == "open" else -self.step
-            self.positions[motor] = max(
-                self.closed[motor],
-                min(self.opened[motor], self.positions[motor] + delta),
-            )
-        return CommandReceipt()
+        with self._motor_send_lock:
+            if before_dispatch:
+                before_dispatch()
+            if on_dispatch:
+                on_dispatch()
+            self.motor_calls.append((motor, direction))
+            if on_sent:
+                on_sent()
+            if direction == "stop":
+                if self.fail_stop:
+                    raise NiceBidiConnectionError("Stop acknowledgement lost")
+            else:
+                if self.fail_start:
+                    raise NiceBidiConnectionError("Start acknowledgement lost")
+                delta = self.step if direction == "open" else -self.step
+                self.positions[motor] = max(
+                    self.closed[motor],
+                    min(self.opened[motor], self.positions[motor] + delta),
+                )
+            return CommandReceipt()
 
 
 async def fixture_owner(hass, monkeypatch):
@@ -809,7 +811,10 @@ async def test_authentication_is_renewed_during_longer_moves_and_role_revocation
         async def inspect(**kwargs):
             snapshot = await refresh(**kwargs)
             if owner.access.role is UserRole.USER:
-                revoked_at.append(len(owner.client.motor_calls))
+                # A frame already committing at the last permission check may
+                # finish; queued repeats must be rejected after this boundary.
+                with owner.client._motor_send_lock:
+                    revoked_at.append(len(owner.client.motor_calls))
             return snapshot
         monkeypatch.setattr(owner.access, "async_refresh", inspect)
         owner.client.read_pairings = lambda **kwargs: PairingsSnapshot(
