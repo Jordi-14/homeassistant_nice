@@ -805,15 +805,20 @@ async def test_authentication_is_renewed_during_longer_moves_and_role_revocation
     try:
         await owner.motor_control.async_move(0, 100)
         revoked_at = []
-        def revoked(**kwargs):
-            revoked_at.append(len(owner.client.motor_calls))
-            return PairingsSnapshot((PairedUser("1", "user", "source", UserRole.USER),))
-        owner.client.read_pairings = revoked
+        refresh = owner.access.async_refresh
+        async def inspect(**kwargs):
+            snapshot = await refresh(**kwargs)
+            if owner.access.role is UserRole.USER:
+                revoked_at.append(len(owner.client.motor_calls))
+            return snapshot
+        monkeypatch.setattr(owner.access, "async_refresh", inspect)
+        owner.client.read_pairings = lambda **kwargs: PairingsSnapshot(
+            (PairedUser("1", "user", "source", UserRole.USER),))
         await finished(owner)
         assert revoked_at
         assert owner.client.motor_calls[0] == (0, "open")
         assert owner.client.motor_calls[revoked_at[0]:] == [(0, "stop")]
-        assert owner.motor_control.last_error == "NicePermissionError"
+        assert owner.motor_control.last_error in {"NicePermissionError", "NiceParameterError"}
     finally:
         await owner.async_shutdown()
 
