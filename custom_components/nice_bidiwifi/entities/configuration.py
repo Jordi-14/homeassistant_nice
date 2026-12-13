@@ -72,7 +72,8 @@ class ConfigurationEntity(NiceCoordinatorEntity):
         view = self.view
         return {
             "parameter_state": view.state,
-            "unavailable_reason": view.reason,
+            "unavailable_reason": view.reason if view.state != "available" else None,
+            "write_block_reason": view.reason if not view.writable else None,
             "gap": view.gap,
             "register": "/".join(f"{part:02X}" for part in self.definition.binding),
             "raw_value": view.raw_value,
