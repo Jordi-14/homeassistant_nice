@@ -61,21 +61,26 @@ class CommandExecutor:
         )
 
     async def execute(
-        self, command: NiceCommand, operation: Callable
+        self, command: NiceCommand, operation: Callable, *, record_result: bool = True
     ) -> NiceCommandResult:
+        # Overlapping motor acknowledgements are published by their movement
+        # owner, so an older reply cannot overwrite its final Stop outcome.
         started = self._clock()
         try:
             receipt = await self._run(operation)
         except Exception as err:
-            self.last_result = self.failed_result(command, started, err)
+            if record_result:
+                self.last_result = self.failed_result(command, started, err)
             raise
         if not isinstance(receipt, CommandReceipt):
             receipt = CommandReceipt()
-        self.last_result = NiceCommandResult(
+        result = NiceCommandResult(
             command,
             receipt.acknowledgement,
             max(0, round((self._clock() - started) * 1000)),
             details=receipt.details,
             verification=receipt.verification,
         )
-        return self.last_result
+        if record_result:
+            self.last_result = result
+        return result

@@ -146,7 +146,7 @@ async def test_menu_targeted_metadata_discovers_new_scalar_control_without_write
     if task is not None:
         await task
     assert owner.parameters.info_for(owner.parameters.address(4, 0x24)) == info
-    assert owner.client.dmp_info_reads == [(4, 0x24, True)]
+    assert owner.client.dmp_info_reads == [(4, 0x11, True), (4, 0x24, True)]
     assert owner.client.dmp_writes == []
     assert owner.setting_write_block_reason(definition.setting) is None
     await owner.async_shutdown()

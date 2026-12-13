@@ -272,21 +272,21 @@ def test_status_from_dmp_registers_decodes_limits(
 @pytest.mark.parametrize(
     ("d2_bytes", "voltage", "temperature"),
     [
-        ({8: 0x00, 9: 0x20, 15: 0x33}, 32, 42),
-        ({8: 0x01, 9: 0x00, 15: 0x33}, 256, 42),
-        ({8: 0xFF, 9: 0x01, 14: 0xFF, 15: 0x33}, None, None),
-        ({8: 0x00, 9: 0x20, 14: 0x01, 15: 0x00}, 32, 256 - 9),
-        ({8: 0x00, 9: 0x22, 14: 0xFF, 15: 0xFB}, 34, -5 - 9),  # frost: signed
-        ({8: 0x00, 9: 0x22, 14: 0xFF, 15: 0xCE}, 34, -50 - 9),
-        ({8: 0x00, 9: 0x22, 14: 0xFF, 15: 0xCD}, 34, None),  # below -50: not a temperature
-        ({8: 0x00, 9: 0x22, 14: 0xFF, 15: 0xFF}, 34, None),  # FF FF filler, not -1
-        ({8: 0x00, 9: 0x22, 14: 0x80, 15: 0x00}, 34, None),  # 80 00 filler
+        ({8: 0x00, 9: 0x20, 15: 0x33}, 32, 51),
+        ({8: 0x01, 9: 0x00, 15: 0x33}, 256, 51),
+        ({8: 0xFF, 9: 0x01, 14: 0xFF, 15: 0xFF}, None, None),
+        ({8: 0x00, 9: 0x20, 14: 0x01, 15: 0x00}, 32, 256),
+        ({8: 0x00, 9: 0x22, 14: 0x80, 15: 0x05}, 34, -5),
+        ({8: 0x00, 9: 0x22, 14: 0x80, 15: 0x32}, 34, -50),
+        ({8: 0x00, 9: 0x22, 14: 0x80, 15: 0x33}, 34, -51),
+        ({8: 0x00, 9: 0x22, 14: 0xFF, 15: 0xFF}, 34, None),
+        ({8: 0x00, 9: 0x22, 14: 0x80, 15: 0x00}, 34, None),
     ],
 )
 def test_status_from_dmp_registers_decodes_diagnostic_parameters(
     d2_bytes, voltage, temperature
 ) -> None:
-    """Test 04/D2 big-endian voltage and 'not available' markers."""
+    """Use native sign-magnitude temperature and legacy primary fillers."""
     data = bytearray(20)
     for offset, value in d2_bytes.items():
         data[offset] = value
@@ -612,11 +612,11 @@ def test_read_nhk_status_parses_cuwifi_instant_position_event() -> None:
     )._read_nhk_status_locked()
 
     assert status.state == "opening"
-    assert status.position == 76.0
+    assert status.position is None
     assert status.current_position is None
     assert status.closed_position is None
     assert status.open_position is None
-    assert status.registers["NHK/T4InstantPosition"] == "76"
+    assert "NHK/T4InstantPosition" not in status.registers
     assert status.registers["NHK/T4InstantPositionPayload"] == "04 40 00 00 4c ff ff"
 
 
@@ -719,12 +719,12 @@ def test_read_nhk_status_keeps_moving_state_for_intermediate_cuwifi_stopped_posi
     )._read_nhk_status_locked()
 
     assert status.state == "closing"
-    assert status.position == 76.0
+    assert status.position is None
     assert status.obstacle is False
     assert status.registers["NHK/DoorStatus"] == "closing"
     assert status.registers["NHK/T4Status"] == "stopped"
     assert status.registers["NHK/T4StatusIgnored"] == "04/40_position_only"
-    assert status.registers["NHK/T4InstantPosition"] == "76"
+    assert "NHK/T4InstantPosition" not in status.registers
     assert status.registers["NHK/T4PayloadKind"] == "04/40"
 
 
@@ -756,7 +756,7 @@ def test_read_nhk_status_does_not_invent_state_from_cuwifi_position_event() -> N
     )._read_nhk_status_locked()
 
     assert status.state is None
-    assert status.position == 76.0
+    assert status.position is None
     assert status.registers["NHK/T4Status"] == "stopped"
     assert status.registers["NHK/T4StatusIgnored"] == "04/40_position_only"
 

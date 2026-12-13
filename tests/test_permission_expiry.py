@@ -19,7 +19,7 @@ def test_permission_profile_is_captured_once_and_checked_again_at_dispatch(monke
     menu = object.__new__(ControllerMenu)
     menu.snapshot = SimpleNamespace(records=(row,))
     monkeypatch.setattr(ControllerMenu, "enabled", property(lambda _: True))
-    monkeypatch.setattr(ControllerMenu, "valid", lambda _: True)
+    monkeypatch.setattr(ControllerMenu, "valid", lambda _, **kwargs: True)
     profile = PropertyMock(side_effect=[MenuRole.INSTALLER, MenuRole.UNKNOWN])
     monkeypatch.setattr(ControllerMenu, "profile", profile)
     setting = PARAMETERS_BY_KEY["ctrl_time_electric_lock"].setting

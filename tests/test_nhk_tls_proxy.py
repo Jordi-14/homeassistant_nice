@@ -11,12 +11,14 @@ import subprocess
 import sys
 import threading
 import time
+import weakref
 from pathlib import Path
 
 import pytest
 
 from custom_components.nice_bidiwifi.protocol.nhk.codec import frame_xml
 from custom_components.nice_bidiwifi.protocol.t4.codec import xor_sha256
+from scripts import nhk_tls_proxy
 from scripts.nhk_tls_proxy import FrameReader, frame_summary, open_private_file
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -95,6 +97,32 @@ def test_proxy_requires_explicit_gate_control_acknowledgement() -> None:
     assert "--acknowledge-gate-control" in result.stderr
 
 
+def test_shutdown_signal_requests_exit_even_inside_a_weakref_callback(monkeypatch) -> None:
+    """SIGINT must set persistent state instead of becoming an unraisable error."""
+    registrations = []
+    previous = object()
+
+    def register(signum, handler):
+        registrations.append((signum, handler))
+        return previous
+
+    def serve(_args, shutdown):
+        class Token:
+            pass
+
+        token = Token()
+        reference = weakref.ref(token, lambda _ref: registrations[0][1](signal.SIGINT, None))
+        del token
+        assert reference() is None
+        assert shutdown.is_set()
+
+    monkeypatch.setattr(nhk_tls_proxy, "parse_args", lambda: None)
+    monkeypatch.setattr(nhk_tls_proxy, "serve", serve)
+    monkeypatch.setattr(nhk_tls_proxy.signal, "signal", register)
+    nhk_tls_proxy.main()
+    assert registrations[-1] == (signal.SIGINT, previous)
+
+
 def test_real_tls_proxy_blocks_pair_and_relays_requests_responses_and_events(tmp_path: Path, socket_enabled: None) -> None:
     """Use two local TLS sessions; no connection to a real gate is made."""
     cert = tmp_path / "cert.pem"
@@ -152,7 +180,8 @@ def test_real_tls_proxy_blocks_pair_and_relays_requests_responses_and_events(tmp
                     break
                 except ConnectionRefusedError:
                     if process.poll() is not None or time.monotonic() >= deadline:
-                        pytest.fail("Proxy did not open its local test listener")
+                        detail = process.stdout.read() if process.poll() is not None else "startup timed out"
+                        pytest.fail(f"Proxy did not open its local test listener: {detail}")
                     time.sleep(0.05)
             client_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
             client_context.check_hostname = False

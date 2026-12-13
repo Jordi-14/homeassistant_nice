@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 from ...models.status import NiceStatus
+from .info import DmpInfo
+from .coordinates import interpret_coordinates
+from .values import ParameterCodec
 from .bluebus import decode_bluebus_devices
+from .io import decode_hardware_diagnostic
 from .dmp import (
     DmpResponse,
     dmp_ascii,
@@ -148,20 +152,6 @@ def decode_controller_errors(data: bytes | None) -> dict[str, bool] | None:
     }
 
 
-# Below this raw value the field is not a real temperature.
-MIN_RAW_TEMPERATURE = -50
-# FF FF and 80 00 are "no value" fillers, not -1 or -32768
-NO_TEMPERATURE = frozenset({b"\xff\xff", b"\x80\x00"})
-
-
-def _motor_temperature(data: bytes | None) -> int | None:
-    """04/D2 offset 14: signed 16-bit (MyNice Pro reads it with ldrsh), so frost stays visible."""
-    if not data or len(data) < 16 or data[14:16] in NO_TEMPERATURE:
-        return None
-    raw = int.from_bytes(data[14:16], "big", signed=True)
-    return raw - 9 if raw >= MIN_RAW_TEMPERATURE else None
-
-
 def _coding_type(value: int | None) -> str | None:
     """RadioCfgCodingType.getCodingType: active-low bits, 7 = defined, 4 = FLO, 6 = HCS, 5 = FLOR."""
     if value is None or value > 0xFF or value & 0x80:
@@ -179,20 +169,55 @@ def _receiver_type(code: int | None) -> str | None:
 
 def status_from_dmp_registers(
     registers: dict[str, DmpResponse],
+    *,
+    position_metadata: dict[str, DmpInfo | None] | None = None,
+    transformation_ratio: int | None = None,
+    hardware_info: DmpInfo | None = None,
 ) -> NiceStatus:
     """Build normalized status from parsed controller and OXI registers."""
     state = status_from_register(registers.get("04/01"))
-    current = dmp_uint(registers.get("04/11"))
-    opened = dmp_uint(registers.get("04/18"))
-    closed = dmp_uint(registers.get("04/19"))
+    # Legacy scalar positions are two-byte encoder values. A longer payload
+    # can contain index/value pairs; require INFO rather than concatenate them
+    # into a fictitious whole-gate position before discovery completes.
+    current, opened, closed = (
+        dmp_uint(registers.get(key))
+        if len(dmp_bytes(registers.get(key)) or b"") <= 2 else None
+        for key in ("04/11", "04/18", "04/19")
+    )
+    if position_metadata:
+        decoded = []
+        for key in ("04/11", "04/18", "04/19"):
+            info = position_metadata.get(key)
+            if info is None or info.indexed:
+                decoded.append(None)
+                continue
+            codec = ParameterCodec(info, transformation_ratio=transformation_ratio)
+            raw, _value = codec.decode(dmp_bytes(registers.get(key)))
+            decoded.append(raw)
+        current, opened, closed = decoded
+    coordinates = interpret_coordinates(
+        (current, opened, closed), position_metadata or None, transformation_ratio,
+    )
+    coordinate_registers = {}
+    if position_metadata and coordinates is not None:
+        coordinate_registers = {
+            "Position/OpenInCurrentUnits": str(coordinates.open_in_current_units),
+            "Position/ClosedInCurrentUnits": str(coordinates.closed_in_current_units),
+        }
+    invalid_reason = (
+        "coordinate_metadata_incompatible"
+        if position_metadata
+        and any(dmp_bytes(registers.get(key)) for key in ("04/11", "04/18", "04/19"))
+        and coordinates is None
+        else None
+    )
     position: float | None = None
-    if (
-        current is not None
-        and opened is not None
-        and closed is not None
-        and opened != closed
-    ):
-        position = max(0.0, min(100.0, ((current - closed) / (opened - closed)) * 100))
+    if coordinates is not None:
+        measured = coordinates.percent
+        if 0 <= measured <= 100:
+            position = measured
+        else:
+            invalid_reason = "outside_reported_endpoints"
 
     diagnostics_io = dmp_bytes(registers.get("04/D1"))
     io_byte = (
@@ -203,8 +228,11 @@ def status_from_dmp_registers(
         else None
     )
     diagnostic_parameters = dmp_bytes(registers.get("04/D2"))
-    if diagnostic_parameters and all(
-        value in {0x00, 0xFF} for value in diagnostic_parameters
+    hardware = decode_hardware_diagnostic(
+        diagnostic_parameters, hardware_info, include_primary=True,
+    )
+    if hardware is None and diagnostic_parameters and all(
+        byte in (0x00, 0xFF) for byte in diagnostic_parameters
     ):
         diagnostic_parameters = None
 
@@ -220,7 +248,7 @@ def status_from_dmp_registers(
     )
     return NiceStatus(
         observed_fields=fields_for_registers(registers),
-        fresh_registers=frozenset(registers),
+        fresh_registers=frozenset(registers) | frozenset(coordinate_registers) | (frozenset({"Position/Invalid"}) if invalid_reason else frozenset()),
         **values,
         state=state,
         position=round(position, 1) if position is not None else None,
@@ -230,21 +258,15 @@ def status_from_dmp_registers(
         registers={
             key: value.value.hex(" ") if value.value is not None else ""
             for key, value in registers.items()
-        },
+        } | coordinate_registers | ({"Position/Invalid": invalid_reason} if invalid_reason else {}),
         limit_open=bool(io_byte & 0x01) if io_byte is not None else None,
         limit_closed=bool(io_byte & 0x02) if io_byte is not None else None,
         diagnostics_io_byte=io_byte,
         bluebus_devices=decode_bluebus_devices(dmp_bytes(registers.get("04/D0"))),
         controller_errors=decode_controller_errors(diagnostics_io),
         last_maneuvers=decode_last_maneuvers(dmp_bytes(registers.get("04/DA"))),
-        motor_temperature=_motor_temperature(diagnostic_parameters),
-        service_voltage=(
-            int.from_bytes(diagnostic_parameters[8:10], "big")
-            if diagnostic_parameters
-            and len(diagnostic_parameters) > 9
-            and diagnostic_parameters[8] < 0x80  # vendor "not available"
-            else None
-        ),
+        motor_temperature=hardware.get("motor_temperature") if hardware is not None else None,
+        service_voltage=hardware.get("service_voltage") if hardware is not None else None,
         diagnostics_parameters=(
             diagnostic_parameters.hex(" ")
             if diagnostic_parameters is not None

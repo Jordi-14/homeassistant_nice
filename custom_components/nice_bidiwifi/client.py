@@ -30,8 +30,10 @@ from .errors import (
 )
 from .models.commands import CommandAcknowledgement, CommandReceipt
 from .session_state import SessionState
-from .protocol.nhk.access import parse_pairings, validate_user_change, user_change_body, parse_response
+from .protocol.nhk.access import parse_pairings, validate_user_change, user_change_body, user_metadata_preserved, parse_response
 from .parameters import ParameterRepository, PreparedParameterWrite, SupportState
+from .protocol.t4.values import ParameterCodec
+from .protocol.t4.coordinates import scalar_coordinate_metadata
 from .models.credentials import NiceCredentials as NiceBidiCredentials
 from .models.administration import (
     NiceGroupSnapshot,
@@ -107,7 +109,7 @@ from .protocol.t4.dmp import (
 )
 from .protocol.t4.history import ControllerHistoryRow
 from .protocol.t4.replies import checked_dmp_reply
-from .protocol.t4.settings import SETTINGS_BY_REGISTER
+from .protocol.t4.settings import SETTINGS_BY_REGISTER, TYPED_SETTINGS_BY_REGISTER
 from .protocol.t4.info import DMP_INFO_FLAGS, DmpInfo, decode_dmp_info
 from .protocol.t4.registers import (
     CONTROLLER_TARGET,
@@ -827,6 +829,8 @@ class NiceBidiClient:
             current = verified.principal(*target.identity)
             if current is None or current.role is not role:
                 raise NiceBidiConnectionError("Access mutation was acknowledged but readback did not confirm it")
+            if not user_metadata_preserved(target, current):
+                raise NiceBidiConnectionError("Access mutation was acknowledged but readback changed user metadata")
             return verified
         return self._run_command_once(execute,before_dispatch=before_dispatch)
 
@@ -869,6 +873,21 @@ class NiceBidiClient:
             valid = ", ".join(sorted(DEP_ACTION_COMMANDS))
             raise ValueError(f"action must be one of: {valid}")
         self._run_command_once(lambda: self._send_dep_action_locked(action), before_dispatch=before_dispatch)
+
+    def send_motor_action(self, motor: int, direction: str, *, before_dispatch=None, on_dispatch=None):
+        """Send one manual pulse/stop; never retry an uncertain movement."""
+        from .protocol.t4.motor_actions import build_motor_action_frame
+        frame = build_motor_action_frame(motor, direction)
+
+        def send():
+            if before_dispatch is not None:
+                before_dispatch()
+            if on_dispatch is not None:
+                on_dispatch()
+            response, _ = self._t4_request_locked("DEP", frame, 0, 3, self.t4_timeout_ms)
+            self._raise_response_error(response, "T4_REQUEST")
+
+        return self._run_command_once(send, before_dispatch=before_dispatch)
 
     def send_t4_action(self, action: str, *, before_dispatch=None) -> None:
         """Send a T4 action as the NHK `T4Action` service, the way MyNice Welcome drives IT4WIFI modules."""
@@ -932,16 +951,28 @@ class NiceBidiClient:
         """Send the parameter engine's exact validated payload to its scoped target."""
         target = prepared.address
         if (target is None or target.device_id != self.device_id
-                or (target.address, target.endpoint, target.index) != (0, 3, None)
+                or (target.address, target.endpoint) != (0, 3)
                 or (target.group, target.parameter) != (prepared.setting.group, prepared.setting.parameter)
-                or SETTINGS_BY_REGISTER.get((target.group, target.parameter)) != prepared.setting):
+                or (target.index is None and prepared.setting not in (SETTINGS_BY_REGISTER.get((target.group, target.parameter)), TYPED_SETTINGS_BY_REGISTER.get((target.group, target.parameter))))):
             raise NiceParameterError("Prepared parameter has an incompatible target or definition")
+        if target.index is not None:
+            current = self.parameters.prepare_indexed_write(prepared.setting, prepared.value, target.index)
+            if current != prepared:
+                raise NiceParameterError("Motor metadata changed before writing")
         if not prepared.payload or prepared.byte_order not in {"big", "little"}:
             raise NiceParameterError("Prepared parameter has an invalid value format")
-        if prepared.payload != prepared.value.to_bytes(len(prepared.payload), prepared.byte_order):
+        if prepared.metadata is not None:
+            if self.parameters.info_for(target) != prepared.metadata:
+                raise NiceParameterError("Prepared controller metadata changed")
+            expected_payload = ParameterCodec(prepared.metadata, transformation_ratio=self.parameters.position_ratio()).encode(prepared.value)
+        elif isinstance(prepared.value, int) and not isinstance(prepared.value, bool):
+            expected_payload = prepared.value.to_bytes(len(prepared.payload), prepared.byte_order)
+        else:
+            raise NiceParameterError("Prepared scalar value is invalid")
+        if prepared.payload != expected_payload:
             raise NiceParameterError("Prepared parameter payload is inconsistent")
         return self._run_command_once(
-            lambda: self._write_dmp_register_locked(target.group, target.parameter, prepared.payload),
+            lambda: self._write_dmp_register_locked(target.group, target.parameter, prepared.payload, **({"index": target.index} if target.index is not None else {})),
             before_dispatch=before_dispatch,
         )
 
@@ -1353,6 +1384,8 @@ class NiceBidiClient:
         group: int,
         parameter: int,
         value: bytes,
+        *,
+        index: int | None = None,
     ) -> CommandReceipt:
         response, plains = self._t4_request_locked(
             "DMP",
@@ -1361,12 +1394,13 @@ class NiceBidiClient:
                 group,
                 parameter,
                 value,
+                index=index,
             ),
             *CONTROLLER_TARGET.as_tuple(),
             self.t4_timeout_ms,
         )
         self._raise_response_error(response, "T4_REQUEST")
-        address = self.parameters.address(group, parameter)
+        address = self.parameters.address(group, parameter, index=index)
         for plain in plains:
             try:
                 parsed = checked_dmp_reply(plain, target=CONTROLLER_TARGET.as_tuple(),
@@ -1463,11 +1497,67 @@ class NiceBidiClient:
             if identity not in covered:
                 reads.append((*identity, False))
                 covered.add(identity)
+        position_metadata = {
+            f"04/{p:02X}": self.parameters.info_for(self.parameters.address(4, p))
+            for p in (0x11, 0x18, 0x19)
+        }
+        projected_metadata = scalar_coordinate_metadata(position_metadata)
+        ratio_address = self.parameters.address(4, 0x10)
+        if projected_metadata is not None and self.parameters.position_ratio() is None and any(
+            info.function_type == 11 for info in projected_metadata.values()
+        ) and self.parameters.observation_for(ratio_address) is None and (CONTROLLER_TARGET.as_tuple(), 4, 0x10) not in covered:
+            # One opportunistic read; missing values wait for the ordinary
+            # extended refresh rather than being probed on every status tick.
+            reads.append((CONTROLLER_TARGET.as_tuple(), 4, 0x10, False))
+        single_indexed = projected_metadata is not None and any(
+            info is not None and info.indexed for info in position_metadata.values()
+        )
+        indexed_coordinates = any(info is not None and info.indexed for info in position_metadata.values()) or (
+            projected_metadata is None and any(
+                (info := self.parameters.info_for(self.parameters.address(4, p))) is not None and info.indexed
+                for p in (0x12, 0x13)
+            )
+        )
         for target, group, parameter, required in reads:
             if preemptible and self._should_yield is not None and self._should_yield():
                 raise NiceReadPreemptedError("status read yielded to a pending command")
-            self._read_dmp_register_locked(registers, *target, group, parameter, required=required)
-        status = status_from_dmp_registers(registers)
+            info = position_metadata.get(f"{group:02X}/{parameter:02X}") if target == CONTROLLER_TARGET.as_tuple() else None
+            if single_indexed and info is not None and info.indexed and group == 4 and parameter in (0x11, 0x18, 0x19):
+                raw = self._read_dmp_indexed_locked(group, parameter, 0, preemptible=preemptible)
+                value = None
+                if raw is not None and len(raw) > info.index_size and int.from_bytes(raw[:info.index_size], "big") == 0:
+                    value = raw[info.index_size:]
+                registers[f"{group:02X}/{parameter:02X}"] = DmpResponse(
+                    plain_hex="", group=group, parameter=parameter, operation=0x19, value=value,
+                )
+            else:
+                self._read_dmp_register_locked(registers, *target, group, parameter, required=required)
+                if target == CONTROLLER_TARGET.as_tuple() and (group, parameter) == (4, 0x10) and "04/10" not in registers:
+                    self.parameters.observe(ratio_address, None)
+        # Only a coherent single-element vector has a scalar projection. Other
+        # indexed fields retain their typed repository entries and no aggregate.
+        scalar_registers = {
+            key: replace(parsed, value=None)
+            if (indexed_coordinates and not single_indexed and key in {"04/11", "04/18", "04/19"})
+            or (key not in position_metadata and
+                (info := self.parameters.info_for(self.parameters.address(parsed.group, parsed.parameter))) is not None and info.indexed)
+            else parsed
+            for key, parsed in registers.items()
+        }
+        status = status_from_dmp_registers(
+            scalar_registers,
+            position_metadata=projected_metadata if single_indexed else position_metadata if any(position_metadata.values()) else None,
+            hardware_info=self.parameters.info_for(self.parameters.address(4, 0xD2)),
+            transformation_ratio=self.parameters.position_ratio(),
+        )
+        if any(
+            self.parameters.info_for(self.parameters.address(4, p)) != position_metadata[f"04/{p:02X}"]
+            for p in (0x11, 0x18, 0x19)
+        ):
+            status = replace(status, position=None, current_position=None, open_position=None,
+                             closed_position=None,
+                             registers=dict(status.registers) | {"Position/Invalid": "coordinate_metadata_changed"},
+                             fresh_registers=status.fresh_registers | {"Position/Invalid"})
         values = {}
         for key, parsed in registers.items():
             if "@" in key:
@@ -1476,8 +1566,8 @@ class NiceBidiClient:
             if setting and setting.legacy_status:
                 observation = self.parameters.observe(self.parameters.address(setting.group, setting.parameter), parsed.value)
                 values[setting.key] = (
-                    bool(observation.raw_value) if setting.kind == "boolean" and observation.raw_value is not None
-                    else observation.raw_value
+                    bool(observation.raw_value) if setting.kind == "boolean" and isinstance(observation.raw_value, (int, bool))
+                    else observation.raw_value if isinstance(observation.raw_value, (int, bool)) else None
                 )
         times = {}
         bindings = {**STATUS_FIELD_REGISTERS, **CORE_FIELD_REGISTERS, "position": "04/11"}
@@ -1485,7 +1575,9 @@ class NiceBidiClient:
             if key not in registers:
                 continue
             group, parameter = (int(x, 16) for x in key.split("/"))
-            observation = self.parameters.observation_for(self.parameters.address(group, parameter))
+            info = position_metadata.get(key)
+            index = 0 if single_indexed and info is not None and info.indexed else None
+            observation = self.parameters.observation_for(self.parameters.address(group, parameter, index=index))
             if observation:
                 times[name] = observation.monotonic
         return replace(status, observation_times=times, **values)
@@ -1556,19 +1648,7 @@ class NiceBidiClient:
         dendpoint: int,
         tout_ms: int,
     ) -> tuple[bytes, list[bytes]]:
-        key = _random_t4_key()
-        encrypted = _xor_sha256(plain_payload, key)
-        encrypted_b64 = base64.b64encode(encrypted).decode("ascii")
-        key_b64 = base64.b64encode(key).decode("ascii")
-        body = (
-            '<Interface id="1">\r\n'
-            f'<Protocol tout="{tout_ms}">{protocol}</Protocol>\r\n'
-            f"<DAddress>{daddr:02X}</DAddress>\r\n"
-            f"<DEndpoint>{dendpoint:02X}</DEndpoint>\r\n"
-            f'<T4 id="1" len="{len(encrypted_b64)}" key="{key_b64}" '
-            f'DAddress="{daddr}" DEndpoint="{dendpoint}">{encrypted_b64}</T4>\r\n'
-            "</Interface>\r\n"
-        )
+        body = self._t4_request_body(protocol, plain_payload, daddr, dendpoint, tout_ms)
         response = self._signed_exchange_locked("T4_REQUEST", body)
         plains = self._decrypt_t4_payloads(response)
         _LOGGER.debug(
@@ -1579,6 +1659,24 @@ class NiceBidiClient:
             len(plains),
         )
         return response, plains
+
+    @staticmethod
+    def _t4_request_body(protocol, plain_payload, daddr, dendpoint, tout_ms):
+        """Build the same envelope for synchronous and motor-session exchanges."""
+        key = _random_t4_key()
+        encrypted = _xor_sha256(plain_payload, key)
+        encrypted_b64 = base64.b64encode(encrypted).decode("ascii")
+        key_b64 = base64.b64encode(key).decode("ascii")
+        timeout_attribute = f' tout="{tout_ms}"' if tout_ms is not None else ""
+        return (
+            '<Interface id="1">\r\n'
+            f'<Protocol{timeout_attribute}>{protocol}</Protocol>\r\n'
+            f"<DAddress>{daddr:02X}</DAddress>\r\n"
+            f"<DEndpoint>{dendpoint:02X}</DEndpoint>\r\n"
+            f'<T4 id="1" len="{len(encrypted_b64)}" key="{key_b64}" '
+            f'DAddress="{daddr}" DEndpoint="{dendpoint}">{encrypted_b64}</T4>\r\n'
+            "</Interface>\r\n"
+        )
 
     def _decrypt_t4_payloads(self, response: bytes) -> list[bytes]:
         return _decrypt_t4_payloads_from_frame(response)

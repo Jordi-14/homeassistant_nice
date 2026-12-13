@@ -102,14 +102,48 @@ Where:
 This is the best source. It supports real intermediate position, raw endpoint
 bounds, calibrated stop correction, and reliable final-position checks.
 
-### Live Percent
+### Position interpretation and endpoint confirmation
 
-Some CU_WIFI devices do not answer the normal DMP encoder reads, but expose NHK
-state plus live T4 `04/40` frames where the position value is already `0..100`.
+When controller INFO is available, the main cover decodes each scalar coordinate
+with its own format, byte order, units and scale. Current, opening and closing
+coordinates must be comparable. Incomplete or incompatible metadata does not
+produce a percentage by mixing raw numbers. Original raw readings remain in
+diagnostics. Target thresholds use endpoints converted into the current-position
+register's units, so display and percentage positioning use the same conversion.
 
-This source has no raw encoder endpoints, but it can still support target
-calibration because the integration can see a real percent while the gate moves
-and after it stops.
+A current position outside the reported travel endpoints is unavailable rather
+than clamped to 0% or 100%. This also clears the old animated/held percentage;
+a subsequent valid reading restores reporting. If this happens during a
+percentage movement or calibration, the integration requests Stop and ends that
+operation rather than continuing with an unreliable position. Calibration requires
+a controller open/closed state to confirm full travel. A calculated percentage alone cannot
+confirm an endpoint or hide a disagreement between the readings and limits.
+
+After Stop, fresh measured position is retained even while a short-lived stale
+movement state is masked. An estimated stopping target does not override that
+measurement. A reading captured before Stop is not fresh stopping evidence.
+
+Valid and invalid position observations follow the same ordering rules. A delayed
+poll cannot restore an older percentage after a newer bad live reading, or clear
+a newer good reading with an older warning. Cached live values are not re-scaled
+when a later poll supplies different endpoint values.
+
+This calibration measures percentage stopping accuracy. It does not replace the
+controller's own travel-limit learning, freeze controller limits, or start a
+manufacturer relearning procedure. Safety interruptions still end calibration;
+there is no automatic retry after a photocell reversal.
+
+### Explicit percentage sources
+
+An explicitly identified percentage source remains usable as a percentage.
+A raw T4 `04/40` quantity is not identified as a percentage by its recipient
+address or because its value happens to be at most 100. Both accepted recipient
+addresses retain the original unsigned quantity for interpretation against
+controller INFO, known encoder endpoints or an explicit scalar calibration.
+Without a usable reference, the percentage remains unknown and the unverified
+quantity remains available in diagnostics and to an explicitly started HA
+scalar calibration. This prevents a raw count of 100 being reported as 100%
+when the gate's encoder range is 0–5000.
 
 ### Live Scalar
 
@@ -124,8 +158,19 @@ For controllers without usable encoder endpoints, standardized calibration can
 learn the observed closed/open scalar bounds during full travel. An explicit
 `live_scalar` calibration profile takes priority over encoder endpoints. The
 legacy `0..7000` conversion remains a fallback until usable bounds are known.
-Messages that already contain a percentage are not rescaled. Public protocol
-events and the cover use the same normalized live position.
+The previously observed `FF.01` raw-range fallback remains for compatibility
+when no better reference exists. Unverified recipient formats do not inherit
+that fallback or acquire a guessed percent. Public protocol events and the
+cover use the same validated live interpretation.
+
+The raw live frame has an unsigned two-byte position. With known controller
+metadata it is used only when that representation matches the current-position
+register, and it must satisfy that register's limits as well as the travel
+endpoints. Signed, wider or incomplete current-position metadata does not justify
+a guessed conversion: that live percentage is ignored and the polled position
+remains usable. Diagnostics explain the ignored source. A valid explicit
+`live_scalar` calibration remains an independent reference for those frames.
+Position metadata is loaded for the main cover even when Pro controls are off.
 
 These older controllers may emit their numeric position only while moving.
 After an integration reload, the cover position can therefore remain unknown
@@ -438,3 +483,25 @@ features:
 
 The exact layout of Home Assistant's built-in cover detail dialog is controlled
 by the Home Assistant frontend, not by this integration.
+
+
+### Single-motor indexed controllers and partial profiles
+
+A complete, compatible one-element current/open/closed vector is read with its
+native index-0 requests and projected into the existing main cover. Its original
+INFO remains indexed in diagnostics. It does not create another motor cover.
+Multi-element vectors are not averaged into a whole-gate position, and partial
+or changing metadata cannot produce a single-motor projection.
+
+Each partial-open target is converted using its own INFO before comparison with
+opening/closing coordinates. Legacy raw partial editors keep their integer API;
+their physical upper limit is converted into that field's raw units too. A known
+incompatible conversion blocks the edit rather than borrowing a numeric limit
+from another unit. The ordinary partial-open command still uses the controller's
+stored profile and does not rewrite it.
+
+Existing scalar calibration profiles remain stored. A controller previously
+interpreted as percent solely from the recipient address may need compatible
+metadata or a new explicit HA scalar calibration before intermediate position
+reporting is available again. This is HA stopping calibration, not manufacturer
+travel-limit learning.

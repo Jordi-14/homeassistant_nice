@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,3 +59,5 @@ class NiceDeviceInfo:
     protocol_version: str | None = None
     services: tuple[NiceServiceCapability, ...] = ()
     properties: tuple[NiceServiceCapability, ...] = ()
+    # Receipt time of this INFO Date sample, not the most recent STATUS poll.
+    interface_date_observed_at: str | None = field(default=None, compare=False)

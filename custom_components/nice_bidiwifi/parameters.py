@@ -1,7 +1,7 @@
-"""Typed controller metadata, observations and reviewed scalar write policies.
+"""Typed controller metadata, observations and reviewed write policies.
 
 Wire formats remain protocol-specific. This repository contains no Home Assistant
-or network code and never assumes that an array index identifies a particular motor.
+or network code. Motor identities require the explicit app semantic allowlist.
 """
 
 from __future__ import annotations
@@ -11,15 +11,20 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from fractions import Fraction
+import math
 from threading import RLock
 import time
 
 from .errors import NiceParameterError
+from .permission_context import DISPLAY_PERMISSION_MAX_AGE, WRITE_PERMISSION_MAX_AGE
 from .models.device import NiceDeviceInfo
 from .models.profiles import normalized_device_identity
 from .protocol.t4.menu import MenuPermission
 from .protocol.t4.info import DmpInfo, scaled_value
-from .protocol.t4.settings import SETTINGS_BY_REGISTER, DmpSetting
+from .protocol.t4.settings import SETTINGS_BY_REGISTER, TYPED_SETTINGS_BY_REGISTER, DmpSetting
+from .protocol.t4.motors import MAX_MOTOR_ELEMENTS, MOTOR_SETTINGS
+from .protocol.t4.values import ParameterCodec
+from .protocol.t4.coordinates import interpret_coordinates, scalar_coordinate_metadata
 from .write_policy import dmp_write_block_reason
 
 
@@ -58,8 +63,8 @@ class ParameterAddress:
 @dataclass(frozen=True, slots=True)
 class ParameterObservation:
     raw: bytes | None
-    raw_value: int | None
-    value: int | float | None
+    raw_value: int | str | None
+    value: int | float | str | None
     source: str
     observed_at: datetime
     monotonic: float
@@ -84,10 +89,11 @@ class ParameterRecord:
 @dataclass(frozen=True, slots=True)
 class PreparedParameterWrite:
     setting: DmpSetting
-    value: int
+    value: int | str
     payload: bytes
     byte_order: str = "big"
     address: ParameterAddress | None = None
+    metadata: DmpInfo | None = None
 
 
 class ParameterRepository:
@@ -99,6 +105,7 @@ class ParameterRepository:
         self._menu_permissions: dict[ParameterAddress, MenuPermission] = {}
         self._menu_generation = 0
         self._lock = RLock()
+        self._position_ratio = None
         # Stable compatibility views while the HA adapters are migrated.
         self.setting_info: dict[str, DmpInfo] = {}
         self.register_info: dict[str, DmpInfo] = {}
@@ -109,7 +116,9 @@ class ParameterRepository:
         return ParameterAddress(self.device_id, group, parameter, *target, index)
 
     def metadata(self, setting: DmpSetting) -> DmpInfo | None:
-        return self.setting_info.get(setting.key)
+        return self.setting_info.get(setting.key) or self.info_for(
+            self.address(setting.group, setting.parameter)
+        )
 
     def support_for(self, address: ParameterAddress, operation: str) -> SupportState:
         """Expose operation support without leaking mutable repository records."""
@@ -206,6 +215,8 @@ class ParameterRepository:
     ) -> ParameterObservation:
         self._check_scope(address)
         with self._lock:
+            if (address.address, address.endpoint, address.group, address.parameter, address.index) == (0, 3, 4, 0x10, None):
+                self.record_position_ratio(raw)
             record = self._records.setdefault(address, ParameterRecord())
             info = record.metadata
             if info is None and address.index is not None:
@@ -219,7 +230,7 @@ class ParameterRepository:
                 setting
                 and (address.address, address.endpoint) == (0, 3)
                 and setting.kind == "boolean"
-                and value is not None
+                and isinstance(value, (int, bool))
             ):
                 value = bool(value)
             observation = ParameterObservation(
@@ -232,10 +243,12 @@ class ParameterRepository:
 
     @staticmethod
     def _decode(address: ParameterAddress, raw: bytes | None, info: DmpInfo | None):
-        if not raw or all(b == 0xFF for b in raw):
+        if not raw:
             return None, None
         data = raw
         if info is None:
+            if all(b == 0xFF for b in raw):
+                return None, None
             setting = SETTINGS_BY_REGISTER.get((address.group, address.parameter))
             if (
                 setting is None
@@ -250,18 +263,13 @@ class ParameterRepository:
                     address.index is None
                     or info.array_size is None
                     or address.index >= info.array_size
-                    or len(data) != info.size + info.index_size
+                    or len(data) <= info.index_size
                 ):
                     return None, None
                 if int.from_bytes(data[: info.index_size], "big") != address.index:
                     return None, None
                 data = data[info.index_size :]
-            if (
-                info.data_format not in {0x00, 0x25}
-                or info.values is not None and info.scalar_options is None
-                or len(data) != info.size
-            ):
-                return None, None
+            return ParameterCodec(info).decode(data)
         value = int.from_bytes(data, info.byte_order if info else "big")
         return value, scaled_value(value, info) if info else value
 
@@ -291,14 +299,15 @@ class ParameterRepository:
             self._menu_permissions.clear()
 
     def block_reason(
-        self, setting: DmpSetting, device: NiceDeviceInfo | None = None
+        self, setting: DmpSetting, device: NiceDeviceInfo | None = None, *, for_display=False
     ) -> str | None:
         if reason := dmp_write_block_reason(device, setting.group, setting.parameter):
             return reason
         info = self.metadata(setting)
         if setting.requires_menu_permission:
             permission = self._menu_permissions.get(self.address(setting.group, setting.parameter))
-            if permission is None or permission.session_generation != self._menu_generation or not 0 <= time.monotonic() - permission.verified_monotonic <= 30 or permission.can_set() is None:
+            max_age = DISPLAY_PERMISSION_MAX_AGE if for_display else WRITE_PERMISSION_MAX_AGE
+            if permission is None or permission.session_generation != self._menu_generation or not 0 <= time.monotonic() - permission.verified_monotonic <= max_age or permission.can_set() is None:
                 return "controller menu permissions are not verified"
             if not permission.can_set():
                 return "controller menu denies this write for the current role"
@@ -307,17 +316,9 @@ class ParameterRepository:
         if info is not None:
             if info.indexed:
                 return "indexed setting: scalar writes are not supported"
-            if (
-                not 1 <= info.size <= 8
-                or info.data_format not in {0x00, 0x25}
-                or info.byte_order not in {"big", "little"}
-                or not info.flags & 0x40 and info.flags & 0x30 == 0x30
-                or info.flags & 0x40
-                and not info.flags & 0x20 and info.scalar_options is None
-                or info.flags & 0x60 == 0x60
-                and not info.scalar_options
-            ):
-                return "unverified scalar value format"
+            reason = ParameterCodec(info, transformation_ratio=self.position_ratio()).write_reason
+            if reason:
+                return "unverified scalar value format: " + reason
             if not info.flags & 0x40 and any(
                 x is None for x in (info.minimum, info.maximum, info.step)
             ):
@@ -350,23 +351,131 @@ class ParameterRepository:
         self, setting: DmpSetting, *, dynamic_max: int | None = None
     ) -> tuple[int, int]:
         low, high = setting.minimum, setting.maximum
-        if dynamic_max is not None:
-            high = min(high, dynamic_max)
         info = self.metadata(setting)
         if info:
             values = info.scalar_options or ()
-            if values:
-                low, high = max(low, min(values)), min(high, max(values))
+            if values and all(isinstance(v, int) for v in values):
+                low, high = (
+                    (min(values), max(values)) if setting.metadata_driven
+                    else (max(low, min(values)), min(high, max(values)))
+                )
             else:
                 if info.minimum is not None:
-                    low = max(low, info.minimum)
+                    low = info.minimum if setting.metadata_driven else max(low, info.minimum)
                 if info.maximum is not None:
-                    high = min(high, info.maximum)
+                    high = info.maximum if setting.metadata_driven else min(high, info.maximum)
+        if dynamic_max is not None:
+            high = min(high, dynamic_max)
         if low > high:
             raise NiceParameterError(
                 "controller INFO contradicts the reviewed setting range"
             )
         return low, high
+
+    def _position_raw(self, parameter: int, fallback):
+        """Use the typed observation when present, preserving unavailable reads."""
+        base = self.address(4, parameter)
+        info = self.info_for(base)
+        if info is not None and info.indexed:
+            if info.array_size != 1:
+                return None
+            address = self.address(4, parameter, index=0)
+        else:
+            address = base
+        observation = self.observation_for(address)
+        return observation.raw_value if observation is not None else fallback
+
+    def partial_open_percent(self, parameter: int, status) -> float | None:
+        """Compare a partial target in its own units with the opening geometry."""
+        fields = {0x21: "partial_open_1_position", 0x22: "partial_open_2_position", 0x23: "partial_open_3_position"}
+        if parameter not in fields:
+            return None
+        raw = self._position_raw(parameter, getattr(status, fields[parameter]))
+        opened = self._position_raw(0x18, status.open_position)
+        closed = self._position_raw(0x19, status.closed_position)
+        metadata = {
+            "04/11": self.info_for(self.address(4, parameter)),
+            "04/18": self.info_for(self.address(4, 0x18)),
+            "04/19": self.info_for(self.address(4, 0x19)),
+        }
+        if any(metadata.values()):
+            metadata = scalar_coordinate_metadata(metadata)
+            if metadata is None:
+                return None
+        else:
+            metadata = None
+        coordinates = interpret_coordinates((raw, opened, closed), metadata, self.position_ratio())
+        if coordinates is None or not 0 <= coordinates.percent <= 100:
+            return None
+        return coordinates.percent
+
+    def _position_limit_in_setting_units(self, setting: DmpSetting, parameter: int, fallback):
+        raw = self._position_raw(parameter, fallback)
+        if raw is None:
+            return None
+        source = self.info_for(self.address(4, parameter))
+        target = self.metadata(setting)
+        if source is None and target is None:
+            if not isinstance(raw, int) or isinstance(raw, bool):
+                return None
+            return Fraction(raw)
+        metadata = scalar_coordinate_metadata({"04/11": source, "04/18": target, "04/19": target})
+        if metadata is None:
+            return None
+        source_codec = ParameterCodec(metadata["04/11"], transformation_ratio=self.position_ratio())
+        target_codec = ParameterCodec(metadata["04/18"], transformation_ratio=self.position_ratio())
+        if (not source_codec.numeric or source_codec.kind != "number"
+                or not target_codec.numeric or target_codec.kind != "number"
+                or source_codec.unit != target_codec.unit):
+            return None
+        try:
+            source_codec.validate_observation(raw)
+            factor = target_codec.factor
+            if factor <= 0:
+                return None
+            return source_codec.engineering(raw) / factor
+        except NiceParameterError:
+            return None
+
+    def dynamic_maximum(self, setting: DmpSetting, status) -> int | None:
+        """Express a legacy partial editor's physical cap in that editor's raw units."""
+        if not setting.dynamic_max_field or status is None:
+            return None
+        if setting.dynamic_max_field != "max_open_position":
+            raise NiceParameterError("Unverified dynamic setting limit")
+        candidates = []
+        maximum_raw = self._position_raw(0x12, status.max_open_position)
+        if maximum_raw is not None:
+            candidates.append((0x12, maximum_raw))
+        if status.open_position is not None:
+            candidates.append((0x18, status.open_position))
+        for parameter, fallback in candidates:
+            maximum = self._position_limit_in_setting_units(setting, parameter, fallback)
+            if maximum is None:
+                continue
+            # Reverse encoder axes put the larger raw value at the closed end.
+            closed = self._position_limit_in_setting_units(setting, 0x19, status.closed_position)
+            if closed is not None:
+                maximum = max(maximum, closed)
+            raw_maximum = math.floor(maximum)
+            self.limits(setting, dynamic_max=raw_maximum)
+            return raw_maximum
+        if candidates:
+            raise NiceParameterError("Controller position limit cannot be converted to this setting's units")
+        return None
+
+    def position_ratio(self):
+        if self._position_ratio is not None:
+            return self._position_ratio
+        observation = self.observation_for(self.address(4, 0x10))
+        value = observation.raw_value if observation else None
+        return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else self._position_ratio
+
+    def record_position_ratio(self, raw):
+        self._position_ratio = (int.from_bytes(raw, "big") if raw and 1 <= len(raw) <= 4 and not all(x == 255 for x in raw) else None)
+        if self._position_ratio == 0:
+            self._position_ratio = None
+        return self._position_ratio
 
     def prepare_write(
         self,
@@ -376,10 +485,15 @@ class ParameterRepository:
         device=None,
         dynamic_max: int | None = None,
     ) -> PreparedParameterWrite:
-        if SETTINGS_BY_REGISTER.get((setting.group, setting.parameter)) != setting:
+        if setting not in (SETTINGS_BY_REGISTER.get((setting.group, setting.parameter)), TYPED_SETTINGS_BY_REGISTER.get((setting.group, setting.parameter))):
             raise NiceParameterError("setting is not in the reviewed catalog")
         if reason := self.block_reason(setting, device):
             raise NiceParameterError(reason)
+        info = self.metadata(setting)
+        codec = ParameterCodec(info, transformation_ratio=self.position_ratio()) if info else None
+        if isinstance(value, str) and setting.requires_menu_permission and codec and codec.kind == "choice":
+            return PreparedParameterWrite(setting, value, codec.encode(value), info.byte_order,
+                self.address(setting.group, setting.parameter), info)
         if not isinstance(value, int) or isinstance(value, bool):
             raise NiceParameterError("setting value must be an integer")
         low, high = self.limits(setting, dynamic_max=dynamic_max)
@@ -399,7 +513,7 @@ class ParameterRepository:
                 )
         size, order = (info.size, info.byte_order) if info else (setting.size, "big")
         try:
-            payload = value.to_bytes(size, order)
+            payload = codec.encode(value) if codec and codec.kind == "choice" else value.to_bytes(size, order, signed=bool(info and info.signed))
         except OverflowError as err:
             raise NiceParameterError(
                 f"value does not fit the controller's {size}-byte format"
@@ -410,26 +524,74 @@ class ParameterRepository:
             payload,
             order,
             self.address(setting.group, setting.parameter),
+            info if setting.requires_menu_permission else None,
         )
 
     def prepare_native_write(
-        self, setting: DmpSetting, value: int | float, **kwargs
+        self, setting: DmpSetting, value: int | float, *, index=None, **kwargs
     ) -> PreparedParameterWrite:
         """Convert engineering units exactly; existing HA numbers retain their raw API."""
-        try:
-            raw = Fraction(str(value))
-        except (ValueError, ZeroDivisionError) as err:
-            raise NiceParameterError("value must be finite") from err
         info = self.metadata(setting)
-        if info and not info.flags & 0x40 and info.flags & 0x30:
-            if not info.scale:
-                raise NiceParameterError("scaling metadata is incomplete")
-            raw = raw * info.scale if info.flags & 0x10 else raw / info.scale
-        if raw.denominator != 1:
-            raise NiceParameterError(
-                "value cannot be represented exactly by the controller"
-            )
-        return self.prepare_write(setting, int(raw), **kwargs)
+        if info:
+            raw = ParameterCodec(info, transformation_ratio=self.position_ratio()).to_raw(value)
+        else:
+            try:
+                fraction = Fraction(str(value))
+            except (ValueError, ZeroDivisionError) as error:
+                raise NiceParameterError("value must be finite") from error
+            if fraction.denominator != 1:
+                raise NiceParameterError("value cannot be represented exactly by the controller")
+            raw = int(fraction)
+        if index is not None:
+            return self.prepare_indexed_write(setting, raw, index)
+        return self.prepare_write(setting, raw, **kwargs)
+
+    def prepare_indexed_write(self, setting: DmpSetting, value: int, index: int) -> PreparedParameterWrite:
+        """Prepare only app-identified motor parameters with complete fresh evidence."""
+        info = self.validate_indexed_write(setting, value, index)
+        codec = ParameterCodec(info, transformation_ratio=self.position_ratio())
+        try:
+            payload = codec.encode(value)
+        except OverflowError as error:
+            raise NiceParameterError("Motor value does not fit its INFO width") from error
+        return PreparedParameterWrite(setting, value, payload, info.byte_order, self.address(setting.group, setting.parameter, index=index), info)
+
+    def validate_indexed_write(self, setting: DmpSetting, value: int, index: int, *, for_display=False) -> DmpInfo:
+        """Check a motor control without turning display evidence into a payload."""
+        if MOTOR_SETTINGS.get((setting.group, setting.parameter)) != setting:
+            raise NiceParameterError("Indexed setting is not in the reviewed motor catalog")
+        if isinstance(index, bool) or not isinstance(index, int):
+            raise NiceParameterError("Motor index must be an integer")
+        info = self.metadata(setting)
+        if (info is None or not info.indexed or info.index_size != 1
+                or info.array_size is None or not 0 <= index < min(info.array_size, MAX_MOTOR_ELEMENTS)
+                or not 1 <= info.array_size <= MAX_MOTOR_ELEMENTS):
+            raise NiceParameterError("Complete motor INFO with a native one-byte index is required")
+        base = self.address(setting.group, setting.parameter)
+        permission = self._menu_permissions.get(base)
+        max_age = DISPLAY_PERMISSION_MAX_AGE if for_display else WRITE_PERMISSION_MAX_AGE
+        if (permission is None or permission.session_generation != self._menu_generation
+                or not 0 <= time.monotonic() - permission.verified_monotonic <= max_age
+                or permission.can_set() is not True):
+            raise NiceParameterError("Fresh controller menu permission is required for this motor setting")
+        # Indexed elements use controller INFO, not the legacy scalar fallback limits.
+        codec = ParameterCodec(info, transformation_ratio=self.position_ratio())
+        if for_display:
+            if reason := codec.write_reason:
+                raise NiceParameterError(reason)
+            codec.validate_observation(value)
+        else:
+            codec.validate(value)
+        address = self.address(setting.group, setting.parameter, index=index)
+        if self.support_for(base, "info") is not SupportState.SUPPORTED:
+            raise NiceParameterError("Motor metadata is not currently supported")
+        if self.support_for(address, "set") is SupportState.UNSUPPORTED:
+            raise NiceParameterError("Controller rejected SET for this motor element")
+        return info
+
+    def validate_motor_value(self, info: DmpInfo, value: int) -> None:
+        """Reject sentinel/out-of-range peer readings before changing a vector."""
+        ParameterCodec(info, transformation_ratio=self.position_ratio()).validate_observation(value)
 
     def diagnostics(self) -> dict:
         with self._lock:
@@ -447,15 +609,20 @@ class ParameterRepository:
                 if info:
                     info.pop("raw", None)
                     info["signed"] = record.metadata.signed
+                    info["function_type"] = record.metadata.function_type
+                    info["display_format"] = record.metadata.display_format
+                sensitive = record.metadata is not None and ParameterCodec(record.metadata).kind == "secret"
+                if sensitive:
+                    info = {k: v for k, v in info.items() if k in {"size", "data_format", "function", "flags", "byte_order", "function_type", "display_format"}}
                 result[address.key] = {
                     "metadata": info,
-                    "raw_info": record.raw_info.hex(" ") if record.raw_info else None,
+                    "raw_info": record.raw_info.hex(" ") if record.raw_info and not sensitive else None,
                     "support": {k: v.value for k, v in record.support.items()},
                     "raw": observation.raw.hex(" ")
-                    if observation and observation.raw
+                    if observation and observation.raw and not sensitive
                     else None,
-                    "value": observation.value if observation else None,
-                    "raw_value": observation.raw_value if observation else None,
+                    "value": observation.value if observation and not sensitive else None,
+                    "raw_value": observation.raw_value if observation and not sensitive else None,
                     "source": observation.source if observation else None,
                     "observed_at": observation.observed_at.isoformat()
                     if observation

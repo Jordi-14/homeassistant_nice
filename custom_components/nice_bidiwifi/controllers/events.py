@@ -14,7 +14,7 @@ from homeassistant.util import dt as dt_util
 from ..errors import NiceProtocolError
 from ..diagnostic_reports import DiagnosticReports
 from ..models.events import NiceEvent, NiceEventCategory, NiceEventKind
-from ..observations import declared_fields
+from ..observations import declared_fields, is_position_register, is_position_sample_register
 from ..models.status import STATE_CLOSING, STATE_OPENING, NiceStatus
 from ..protocol.nhk.events import parse_nhk_event_frame
 from ..protocol.nhk.status import status_value
@@ -468,6 +468,8 @@ class NiceEventController(RuntimeController):
         event = self._coordinator.position_controller._normalize_live_position_event(
             event
         )
+        if hasattr(self._coordinator, "motor_control"):
+            self._coordinator.motor_control.observe_event(event)
         if event.kind is not NiceEventKind.DIAGNOSTIC:
             self.diagnostic_reports.observe_state(event.state)
         # LOCAL-DIAGNOSTIC(pr55): abnormal-stop detection; see controllers/events.py:_check_abnormal_stop.
@@ -544,26 +546,44 @@ class NiceEventController(RuntimeController):
             updates["state"] = None
         if event.raw_state is not None and event.kind is not NiceEventKind.DIAGNOSTIC:
             registers["NHK/DoorStatus"] = event.raw_state
-        if event.position is not None:
+        position_observed = event.position_ignored_reason is None and (
+            event.position is not None or event.position_error is not None
+        )
+        if event.t4_raw_position is not None and event.t4_position_scale is not None:
+            registers["NHK/T4LatestPositionRaw"] = str(event.t4_raw_position)
+            registers["NHK/T4LatestPositionScale"] = event.t4_position_scale
+        if event.position_ignored_reason is not None and event.t4_raw_position is not None:
+            registers["NHK/T4PositionIgnored"] = event.position_ignored_reason
+            registers["NHK/T4UnverifiedPositionRaw"] = str(event.t4_raw_position)
+            if event.t4_position_scale is not None:
+                registers["NHK/T4UnverifiedPositionScale"] = event.t4_position_scale
+        if position_observed:
+            registers.pop("NHK/T4UnverifiedPositionRaw", None)
+            registers.pop("NHK/T4UnverifiedPositionScale", None)
+            # Unavailable is a fresh observation too. Recording it prevents a
+            # poll already in flight from restoring an older numeric position.
             updates["position"] = event.position
-            registers.pop("NHK/T4CalibratedPosition", None)
-            registers.pop("NHK/T4EncoderPosition", None)
-            registers.pop("NHK/T4InstantPositionRaw", None)
-            registers.pop("NHK/T4InstantPositionScale", None)
-            registers["NHK/T4InstantPosition"] = str(round(event.position))
+            for key in list(registers):
+                if is_position_sample_register(key):
+                    registers.pop(key, None)
+            if event.position_error is not None:
+                registers["Position/Invalid"] = event.position_error
+            elif event.position is not None:
+                registers["NHK/T4InstantPosition"] = str(round(event.position))
         if event.t4_payload_kind is not None and (
             event.t4_state is not None or event.position is not None
         ):
             registers["NHK/T4PayloadKind"] = event.t4_payload_kind
         if event.t4_state is not None:
             registers["NHK/T4Status"] = event.t4_state
-        if event.t4_raw_position is not None:
+            registers["NHK/T4StatePayloadKind"] = event.t4_state_payload_kind or event.t4_payload_kind or "unknown"
+        if position_observed and event.t4_raw_position is not None:
             registers["NHK/T4InstantPositionRaw"] = str(event.t4_raw_position)
-        if event.t4_position_scale is not None:
+        if position_observed and event.t4_position_scale is not None:
             registers["NHK/T4InstantPositionScale"] = event.t4_position_scale
         if event.t4_payload_kind == "04/40":
             registers.pop("NHK/T4StatusIgnored", None)
-            if event.t4_state not in {None, STATE_OPENING, STATE_CLOSING}:
+            if (event.t4_state_payload_kind or event.t4_payload_kind) == "04/40" and event.t4_state not in {None, STATE_OPENING, STATE_CLOSING}:
                 registers["NHK/T4StatusIgnored"] = "04/40_position_only"
         if event.obstruction is not None:
             updates["obstacle"] = event.obstruction
@@ -581,15 +601,17 @@ class NiceEventController(RuntimeController):
             updates["registers"] = registers
         if updates:
             changes = {
-                k: v for k, v in registers.items() if status.registers.get(k) != v
+                k: v for k, v in registers.items()
+                if status.registers.get(k) != v
+                or position_observed and is_position_register(k)
             }
             sources = {}
             if "state" in updates:
                 sources["state"] = (
                     "t4_04_02"
-                    if event.t4_payload_kind == "04/02"
+                    if (event.t4_state_payload_kind or event.t4_payload_kind) == "04/02"
                     else "t4_04_40_motion"
-                    if event.t4_payload_kind == "04/40"
+                    if (event.t4_state_payload_kind or event.t4_payload_kind) == "04/40"
                     else "nhk_door_status"
                 )
             if "position" in updates:

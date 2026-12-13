@@ -89,13 +89,15 @@
     {
       "key": "parameters_and_permissions",
       "level": "software_fixture",
-      "scope": "Scalar/indexed metadata, model restrictions, menu rights, scope and exactly-once readback",
+      "scope": "Native typed INFO/value interpretation, app-menu scalar and indexed parameters, controller constraints, virtual ratios, fresh permissions and one-send readback",
       "tests": [
         "tests/test_parameter_commands.py",
         "tests/test_controller_configuration.py",
-        "tests/test_access_phase5.py"
+        "tests/test_access_phase5.py",
+        "tests/test_parameter_parity_refactor.py",
+        "tests/test_motor_parameters.py"
       ],
-      "limitation": "Per-motor and unverified indexed writes remain blocked. Pro scalar controls require explicit selection, module admin, current menu/INFO and device acceptance."
+      "limitation": "App-identified motor writes use the verified one-byte index codec. Secrets, procedures, unknown structures and wider-index writes remain blocked; specific controller firmware still needs ordinary beta validation."
     },
     {
       "key": "diagnostics_privacy",
@@ -155,7 +157,7 @@
         "tests/test_runtime_core.py",
         "tests/test_installer_procedures.py"
       ],
-      "limitation": "The supplied native library enables the audited read-only subset only; host adapters, receiver contracts and model-specific fixtures remain incomplete."
+      "limitation": "The supplied library supports audited metadata interpretation, packet encoding and telemetry. Phone host adapters and complete receiver/installer procedure contracts remain separate work."
     }
   ]
 }

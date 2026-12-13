@@ -17,7 +17,6 @@ from homeassistant.helpers.storage import Store
 
 from .calibration_constants import (
     CALIBRATION_COMMAND_PAUSE_SECONDS,
-    CALIBRATION_ENDPOINT_TOLERANCE,
     CALIBRATION_MAX_ATTEMPTS,
     CALIBRATION_MOVEMENT_TIMEOUT_SECONDS,
     CALIBRATION_OUTLIER_ERROR_PERCENT,
@@ -208,6 +207,8 @@ class NiceBidiCalibrationController(RuntimeController["NiceBidiDataUpdateCoordin
 
     async def async_start_position_calibration(self) -> None:
         """Start a background position calibration run."""
+        if hasattr(self._coordinator, "motor_control"):
+            await self._coordinator.motor_control.async_interrupt()
         task = self._calibration_task
         if task is not None and not task.done():
             raise HomeAssistantError("Nice position calibration is already running")
@@ -2125,9 +2126,13 @@ class NiceBidiCalibrationController(RuntimeController["NiceBidiDataUpdateCoordin
             self._coordinator.update_interval = ERROR_UPDATE_INTERVAL
             raise
 
+        status = self._coordinator.position_controller.normalize_polled_position(status)
         status = self._coordinator.position_controller._normalize_status_for_display(self._coordinator.position_controller._apply_recent_stop_status_hint(status))
         self._coordinator._store_successful_status(status)
         self._coordinator.async_set_updated_data(status)
+        if "Position/Invalid" in status.registers and self.calibration_state == CALIBRATION_STATE_RUNNING:
+            await self._coordinator._async_send_action("stop", refresh=False, simulate=False)
+            raise HomeAssistantError("Position calibration stopped because position readings are inconsistent")
         return status
 
     def _read_motion_status(self) -> NiceBidiStatus:
@@ -2284,8 +2289,7 @@ class NiceBidiCalibrationController(RuntimeController["NiceBidiDataUpdateCoordin
             source.mode = CALIBRATION_MODE_ENCODER
             return
 
-        scale = status.registers.get("NHK/T4InstantPositionScale")
-        raw = self._live_scalar_raw_from_status(status)
+        raw, scale = self._live_position_sample(status)
         if scale is not None and scale.startswith("raw") and raw is not None:
             if source.mode != CALIBRATION_MODE_LIVE_SCALAR:
                 self._reset_calibration_live_source(source, CALIBRATION_MODE_LIVE_SCALAR)
@@ -2463,15 +2467,33 @@ class NiceBidiCalibrationController(RuntimeController["NiceBidiDataUpdateCoordin
         }
 
     @staticmethod
+    def _live_position_sample(status: NiceBidiStatus) -> tuple[int | None, str | None]:
+        """Keep the newest raw quantity and its scale together for learning."""
+        pairs = (
+            ("NHK/T4LatestPositionRaw", "NHK/T4LatestPositionScale"),
+            ("NHK/T4UnverifiedPositionRaw", "NHK/T4UnverifiedPositionScale"),
+            ("NHK/T4InstantPositionRaw", "NHK/T4InstantPositionScale"),
+        )
+        for require_fresh in (True, False):
+            for raw_key, scale_key in pairs:
+                if require_fresh and status.fresh_registers is not None and raw_key not in status.fresh_registers:
+                    continue
+                raw = status.registers.get(raw_key)
+                if raw is None:
+                    if status.registers.get(scale_key) == "percent" and status.position is not None:
+                        return None, "percent"
+                    continue
+                try:
+                    value = int(raw)
+                except (TypeError, ValueError):
+                    continue
+                if 0 <= value <= 0xFFFF:
+                    return value, status.registers.get(scale_key)
+        return None, None
+
+    @staticmethod
     def _live_scalar_raw_from_status(status: NiceBidiStatus) -> int | None:
-        """Return a live T4 raw position from status registers."""
-        raw = status.registers.get("NHK/T4InstantPositionRaw")
-        if raw is None:
-            return None
-        try:
-            return int(raw)
-        except (TypeError, ValueError):
-            return None
+        return NiceBidiCalibrationController._live_position_sample(status)[0]
 
     def _calibration_raw_for_status(
         self,
@@ -2557,30 +2579,32 @@ class NiceBidiCalibrationController(RuntimeController["NiceBidiDataUpdateCoordin
     @staticmethod
     def _has_encoder_calibration_data(status: NiceBidiStatus) -> bool:
         """Return true when a status can support encoder-based calibration."""
+        from .position import NiceBidiPositionController
+
+        try:
+            closed, opened = NiceBidiPositionController._encoder_bounds(status)
+        except (ValueError, ZeroDivisionError):
+            return False
         return (
             status.current_position is not None
             and status.position is not None
             and status.closed_position is not None
             and status.open_position is not None
-            and status.closed_position != status.open_position
+            and closed != opened
+            and "Position/Invalid" not in status.registers
+            and "NHK/T4CalibratedPosition" not in status.registers
+            and (status.observed_fields is None or "position" in status.observed_fields)
+            and (
+                status.fresh_registers is None
+                or {"04/11", "04/18", "04/19"}.issubset(status.fresh_registers)
+            )
         )
 
     @staticmethod
     def _is_at_endpoint(status: NiceBidiStatus, action: str) -> bool:
         """Return true when status is at the requested endpoint."""
-        if action == "open":
-            open_by_position = (
-                not status.is_moving
-                and status.position is not None
-                and status.position >= 100.0 - CALIBRATION_ENDPOINT_TOLERANCE
-            )
-            return status.state == STATE_OPEN or open_by_position
-        closed_by_position = (
-            not status.is_moving
-            and status.position is not None
-            and status.position <= CALIBRATION_ENDPOINT_TOLERANCE
-        )
-        return status.state == STATE_CLOSED or closed_by_position
+        # A normalized/clamped percentage is not independent endpoint evidence.
+        return status.state == (STATE_OPEN if action == "open" else STATE_CLOSED)
 
     @property
     def calibration_quality(self) -> str | None:

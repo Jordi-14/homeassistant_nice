@@ -6,7 +6,9 @@ import asyncio
 from contextlib import suppress
 from dataclasses import replace
 from datetime import timedelta
+from fractions import Fraction
 import logging
+import math
 import time
 
 from homeassistant.exceptions import HomeAssistantError
@@ -27,10 +29,12 @@ from .client import (
 from .connection import CONNECTION_STATE_AUTH_FAILED, CONNECTION_STATE_FAILED
 from .const import DOMAIN, ERROR_UPDATE_INTERVAL, IDLE_UPDATE_INTERVAL, MOVING_UPDATE_INTERVAL
 from .controllers.base import RuntimeController
-from .models.events import NiceEvent
+from .protocol.t4.coordinates import interpret_coordinates, live_values_supported, scalar_coordinate_metadata
+from .models.events import NiceEvent, NiceEventCategory
 from .models.position import NicePosition, resolve_position
 from .models.runtime_state import AnimationState, EstimatorState, PositionControlState
 from .movement_profile import MovementProfile, advance, speed_at
+from .observations import declared_fields, is_position_sample_register
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -235,11 +239,28 @@ class NiceBidiPositionController(RuntimeController["NiceBidiDataUpdateCoordinato
 
         registers = dict(status.registers)
         registers["NHK/RecentStopOverride"] = status.state
-        return replace(status, state=STATE_STOPPED, position=None, registers=registers)
+        # A fresh DMP read remains useful even while the state hint is masked.
+        times = status.observation_times or {}
+        fresh_dmp = (
+            {"04/11", "04/18", "04/19"}.issubset(status.fresh_registers or ())
+            and times.get("current_position", stopped_at) >= stopped_at
+        )
+        fresh_live = (
+            "NHK/T4InstantPosition" in status.registers
+            and times.get("position", float("-inf")) >= stopped_at
+        )
+        measured = status.position if fresh_dmp or fresh_live else None
+        if measured is not None:
+            self.estimator.last_known_position = measured
+        return replace(status, state=STATE_STOPPED, position=measured, registers=registers)
 
     def _normalize_status_for_display(self, status: NiceBidiStatus) -> NiceBidiStatus:
         """Align sparse status updates with the cover behavior users expect."""
         status = self._normalize_live_scalar_status(status)
+        if "Position/Invalid" in status.registers:
+            self.estimator.last_known_position = None
+            self._clear_position_simulation(notify=False)
+            return replace(status, position=None)
         if (
             status.position is None
             and self.animation.action is None
@@ -273,9 +294,56 @@ class NiceBidiPositionController(RuntimeController["NiceBidiDataUpdateCoordinato
             return replace(status, registers=registers)
         return status
 
+    def normalize_polled_position(self, status: NiceBidiStatus) -> NiceBidiStatus:
+        """Validate a raw NHK poll before its position enters the observation store."""
+        registers = status.registers
+        if (
+            not registers.get("NHK/T4InstantPositionScale", "").startswith("raw")
+            or "NHK/T4InstantPositionRaw" not in registers
+            or status.fresh_registers is not None
+            and "NHK/T4InstantPositionRaw" not in status.fresh_registers
+        ):
+            return status
+        baseline = self._coordinator.data
+        reference = replace(
+            status,
+            current_position=status.current_position if status.current_position is not None else getattr(baseline, "current_position", None),
+            open_position=status.open_position if status.open_position is not None else getattr(baseline, "open_position", None),
+            closed_position=status.closed_position if status.closed_position is not None else getattr(baseline, "closed_position", None),
+        )
+        try:
+            raw = int(registers["NHK/T4InstantPositionRaw"])
+        except (ValueError, TypeError):
+            raw = None
+        ignored = self._live_position_ignored_reason(reference)
+        if ignored is None and not self._live_reference_known(reference):
+            if registers.get("NHK/T4InstantPositionScale") == "raw_unverified":
+                ignored = "unverified_live_coordinate_format"
+            elif raw is None or not 0 <= raw <= 7000:
+                ignored = "live_position_range_unknown"
+        fresh = set(status.fresh_registers if status.fresh_registers is not None else registers)
+        observed = set(declared_fields(status))
+        if ignored is not None:
+            clean = {key: value for key, value in registers.items() if not is_position_sample_register(key)}
+            clean["NHK/T4PositionIgnored"] = ignored
+            clean["NHK/T4UnverifiedPositionRaw"] = registers["NHK/T4InstantPositionRaw"]
+            clean["NHK/T4UnverifiedPositionScale"] = registers["NHK/T4InstantPositionScale"]
+            return replace(status, position=None, registers=clean,
+                           observed_fields=frozenset(observed - {"position"}),
+                           fresh_registers=frozenset(key for key in fresh if key in clean) | {
+                               "NHK/T4PositionIgnored", "NHK/T4UnverifiedPositionRaw", "NHK/T4UnverifiedPositionScale"})
+        normalized = self._normalize_live_scalar_status(reference)
+        if normalized.position is not None or "Position/Invalid" in normalized.registers:
+            observed.add("position")
+        fresh.update(key for key in normalized.registers if is_position_sample_register(key))
+        return replace(status, position=normalized.position, registers=normalized.registers,
+                       observed_fields=frozenset(observed), fresh_registers=frozenset(fresh))
+
     def _normalize_live_scalar_status(self, status: NiceBidiStatus) -> NiceBidiStatus:
         """Normalize a live raw value with calibrated or reported encoder bounds."""
         registers = status.registers
+        if status.fresh_registers is not None and "NHK/T4InstantPositionRaw" not in status.fresh_registers:
+            return status  # Cached live provenance must not be re-scaled by a later poll.
         scale = registers.get("NHK/T4InstantPositionScale")
         if scale is None or not scale.startswith("raw"):
             return status
@@ -288,11 +356,27 @@ class NiceBidiPositionController(RuntimeController["NiceBidiDataUpdateCoordinato
             raw = int(raw_text)
         except (TypeError, ValueError):
             return status
+        ignored = self._live_position_ignored_reason(status)
+        if ignored is not None:
+            updated = {key: value for key, value in registers.items()
+                       if key not in {"NHK/T4InstantPosition", "NHK/T4InstantPositionRaw",
+                                      "NHK/T4InstantPositionScale", "NHK/T4CalibratedPosition",
+                                      "NHK/T4EncoderPosition"}}
+            updated["NHK/T4PositionIgnored"] = ignored
+            coordinates = interpret_coordinates(
+                (status.current_position, status.open_position, status.closed_position),
+                self._coordinate_metadata(), self._coordinator.parameters.position_ratio(),
+            )
+            percent = coordinates.percent if coordinates and 0 <= coordinates.percent <= 100 else None
+            return replace(status, position=percent, registers=updated)
         normalized = self._normalize_live_scalar_value(raw, status)
         if normalized is None:
+            if self._live_reference_known(status):
+                return replace(status, position=None, registers=dict(registers) | {"Position/Invalid": "live_position_not_comparable"})
             return status
         percent, marker = normalized
         updated_registers = dict(registers)
+        updated_registers.pop("Position/Invalid", None)
         updated_registers.pop("NHK/T4CalibratedPosition", None)
         updated_registers.pop("NHK/T4EncoderPosition", None)
         updated_registers[marker] = str(percent)
@@ -300,41 +384,101 @@ class NiceBidiPositionController(RuntimeController["NiceBidiDataUpdateCoordinato
         return replace(status, position=percent, registers=updated_registers)
 
     def _normalize_live_position_event(self, event: NiceEvent) -> NiceEvent:
-        """Keep the public event position consistent with the displayed position."""
+        """Keep event percentages on the same validated scale as polled values."""
         if (
             event.t4_raw_position is None
             or event.t4_position_scale is None
             or not event.t4_position_scale.startswith("raw")
         ):
             return event
-        normalized = self._normalize_live_scalar_value(event.t4_raw_position, self._coordinator.data)
-        return replace(event, position=normalized[0]) if normalized is not None else event
+        status = self._coordinator.data
+        if self._live_position_ignored_reason(status):
+            return replace(event, position=None, position_error=None,
+                           position_ignored_reason="unverified_live_coordinate_format")
+        normalized = self._normalize_live_scalar_value(event.t4_raw_position, status)
+        if normalized is not None:
+            return replace(event, position=normalized[0], position_error=None,
+                           position_ignored_reason=None,
+                           category=NiceEventCategory.STATE_CHANGE if event.category is NiceEventCategory.UNKNOWN else event.category)
+        if self._live_reference_known(status):
+            return replace(event, position=None, position_error="live_position_not_comparable",
+                           position_ignored_reason=None)
+        if event.position is None:
+            return replace(event, position_ignored_reason="unverified_live_coordinate_format")
+        return event  # Legacy fallback only for its previously observed raw format.
+
+    @staticmethod
+    def _usable_live_bounds(status: NiceBidiStatus) -> bool:
+        return (
+            all(isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 0xFFFF
+                for value in (status.closed_position, status.open_position))
+            and status.closed_position != status.open_position
+        )
+
+    def _live_scalar_profile_bounds(self):
+        profile = self._coordinator.calibration_controller.calibration_profile
+        if not isinstance(profile, dict) or profile.get("mode") != "live_scalar":
+            return None
+        bounds = profile.get("bounds")
+        if not isinstance(bounds, dict):
+            return None
+        closed, opened = bounds.get("live_scalar_closed_raw"), bounds.get("live_scalar_open_raw")
+        if all(isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 0xFFFF
+               for value in (closed, opened)) and closed != opened:
+            return closed, opened
+        return None
+
+    def _coordinate_metadata(self):
+        repository = self._coordinator.parameters
+        metadata = {f"04/{p:02X}": repository.info_for(repository.address(4, p))
+                    for p in (0x11, 0x18, 0x19)}
+        if not any(metadata.values()):
+            return None
+        return scalar_coordinate_metadata(metadata) or metadata
+
+    def _live_position_ignored_reason(self, status):
+        if self._live_scalar_profile_bounds() is not None:
+            return None
+        metadata = self._coordinate_metadata()
+        if metadata is not None and not live_values_supported(metadata, self._coordinator.parameters.position_ratio()):
+            return "unverified_live_coordinate_format"
+        return None
+
+    def _live_reference_known(self, status):
+        return (
+            self._live_scalar_profile_bounds() is not None
+            or self._coordinate_metadata() is not None
+            or status is not None and self._usable_live_bounds(status)
+        )
 
     def _normalize_live_scalar_value(
         self, raw: int, status: NiceBidiStatus | None
     ) -> tuple[float, str] | None:
-        """Prefer explicit scalar calibration, then usable 16-bit encoder bounds."""
-        candidates = []
-        profile = self._coordinator.calibration_controller.calibration_profile
-        if isinstance(profile, dict) and profile.get("mode") == "live_scalar":
-            bounds = profile.get("bounds")
-            if isinstance(bounds, dict):
-                candidates.append((
-                    bounds.get("live_scalar_closed_raw"),
-                    bounds.get("live_scalar_open_raw"),
-                    "NHK/T4CalibratedPosition",
-                ))
-        if status is not None:
-            candidates.append((status.closed_position, status.open_position, "NHK/T4EncoderPosition"))
-        for closed_raw, open_raw, marker in candidates:
-            if (
-                not all(isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 0xFFFF for value in (closed_raw, open_raw))
-                or closed_raw == open_raw
-            ):
-                continue
-            percent = max(0.0, min(100.0, ((raw - closed_raw) / (open_raw - closed_raw)) * 100.0))
-            return round(percent, 1), marker
-        return None
+        """Use explicit live calibration or the shared controller coordinate codec."""
+        if isinstance(raw, bool) or not isinstance(raw, int) or not 0 <= raw <= 0xFFFF:
+            return None
+        bounds = self._live_scalar_profile_bounds()
+        if bounds is not None:
+            closed, opened = bounds
+            coordinates = interpret_coordinates((raw, opened, closed), None)
+            marker = "NHK/T4CalibratedPosition"
+        elif status is not None:
+            metadata = self._coordinate_metadata()
+            if metadata is not None:
+                if not live_values_supported(metadata, self._coordinator.parameters.position_ratio()):
+                    return None
+            elif not self._usable_live_bounds(status):
+                return None
+            coordinates = interpret_coordinates(
+                (raw, status.open_position, status.closed_position), metadata,
+                transformation_ratio=self._coordinator.parameters.position_ratio(),
+            )
+            marker = "NHK/T4EncoderPosition"
+        else:
+            return None
+        if coordinates is None or not 0 <= coordinates.percent <= 100:
+            return None
+        return round(coordinates.percent, 1), marker
 
     @property
     def position_snapshot(self) -> NicePosition | None:
@@ -520,6 +664,10 @@ class NiceBidiPositionController(RuntimeController["NiceBidiDataUpdateCoordinato
 
     def _sync_position_simulation_from_status(self, status: NiceBidiStatus) -> None:
         """Rebase or stop simulated display movement from a real status update."""
+        if "Position/Invalid" in status.registers:
+            self.estimator.last_known_position = None
+            self._clear_position_simulation(notify=False)
+            return
         self._observe_position_speed(status)
         if status.observed_fields is not None and not {"state", "position"} & status.observed_fields:
             return
@@ -746,6 +894,8 @@ class NiceBidiPositionController(RuntimeController["NiceBidiDataUpdateCoordinato
 
     async def async_set_position(self, target_position: int) -> None:
         """Move toward a target percentage and stop after the target is reached."""
+        if hasattr(self._coordinator, "motor_control"):
+            await self._coordinator.motor_control.async_interrupt()
         await self._coordinator.calibration_controller._async_cancel_calibration(reason="set_position")
         await self._async_cancel_post_command_refresh()
         target = max(0, min(100, target_position))
@@ -764,6 +914,8 @@ class NiceBidiPositionController(RuntimeController["NiceBidiDataUpdateCoordinato
         if target >= 100:
             await self._coordinator.async_send_action("open")
             return
+        if "NHK/T4UnverifiedPositionScale" in status.registers and not self._live_reference_known(status):
+            raise HomeAssistantError("Nice position source needs verified limits or a scalar calibration")
         if abs(current - target) <= POSITION_TARGET_TOLERANCE:
             if status.is_moving:
                 await self._coordinator.async_send_action("stop")
@@ -816,6 +968,12 @@ class NiceBidiPositionController(RuntimeController["NiceBidiDataUpdateCoordinato
                 await asyncio.sleep(POSITION_TARGET_POLL_SECONDS)
                 now = time.monotonic()
                 status = await self._coordinator.calibration_controller._async_read_motion_status()
+                if "Position/Invalid" in status.registers or (
+                    status.position is None and "NHK/T4UnverifiedPositionScale" in status.registers
+                ):
+                    await self._coordinator._async_send_action("stop")
+                    _LOGGER.warning("Nice percentage movement stopped because position readings are inconsistent")
+                    return
 
                 if status.state == moving_state:
                     started_moving = True
@@ -891,38 +1049,50 @@ class NiceBidiPositionController(RuntimeController["NiceBidiDataUpdateCoordinato
                 self.control.target_task = None
 
     @staticmethod
+    def _encoder_bounds(status: NiceBidiStatus) -> tuple[Fraction | int | None, Fraction | int | None]:
+        """Express both endpoints in the current-position register's units."""
+        registers = status.registers
+        if "Position/OpenInCurrentUnits" in registers and "Position/ClosedInCurrentUnits" in registers:
+            return Fraction(registers["Position/ClosedInCurrentUnits"]), Fraction(registers["Position/OpenInCurrentUnits"])
+        return status.closed_position, status.open_position
+
+    @staticmethod
     def _validate_position_bounds(status: NiceBidiStatus) -> None:
         """Validate that encoder endpoints are available."""
-        if status.closed_position is None or status.open_position is None:
+        closed, opened = NiceBidiPositionController._encoder_bounds(status)
+        if closed is None or opened is None:
             raise HomeAssistantError("Nice encoder endpoints are not available")
-        if status.closed_position == status.open_position:
+        if closed == opened:
             raise HomeAssistantError("Nice encoder endpoints are identical")
 
     @staticmethod
     def _raw_for_percent(status: NiceBidiStatus, percent: float) -> int:
         """Convert percentage to raw encoder position."""
-        if status.closed_position is None or status.open_position is None:
+        closed, opened = NiceBidiPositionController._encoder_bounds(status)
+        if closed is None or opened is None:
             raise HomeAssistantError("Nice encoder endpoints are not available")
-        span = status.open_position - status.closed_position
-        raw = status.closed_position + (span * (percent / 100.0))
-        return round(raw)
+        span = opened - closed
+        raw = closed + span * Fraction(str(percent)) / 100
+        return NiceBidiPositionController._clamp_raw(status, round(raw))
 
     @staticmethod
     def _percent_for_raw(status: NiceBidiStatus, raw: int) -> float:
         """Convert raw encoder position to percentage."""
-        if status.closed_position is None or status.open_position is None:
+        closed, opened = NiceBidiPositionController._encoder_bounds(status)
+        if closed is None or opened is None:
             raise HomeAssistantError("Nice encoder endpoints are not available")
-        span = status.open_position - status.closed_position
+        span = opened - closed
         if span == 0:
             raise HomeAssistantError("Nice encoder endpoints are identical")
-        return max(0.0, min(100.0, ((raw - status.closed_position) / span) * 100.0))
+        return max(0.0, min(100.0, float((raw - closed) / span * 100)))
 
     @staticmethod
     def _raw_reached(action: str, status: NiceBidiStatus, current_raw: int, target_raw: int) -> bool:
         """Return true if raw position crossed target in the requested direction."""
-        if status.closed_position is None or status.open_position is None:
+        closed, opened = NiceBidiPositionController._encoder_bounds(status)
+        if closed is None or opened is None:
             raise HomeAssistantError("Nice encoder endpoints are not available")
-        increasing = status.open_position > status.closed_position
+        increasing = opened > closed
         if action == "open":
             return current_raw >= target_raw if increasing else current_raw <= target_raw
         return current_raw <= target_raw if increasing else current_raw >= target_raw
@@ -930,8 +1100,11 @@ class NiceBidiPositionController(RuntimeController["NiceBidiDataUpdateCoordinato
     @staticmethod
     def _clamp_raw(status: NiceBidiStatus, raw: int) -> int:
         """Clamp raw position to known encoder bounds."""
-        if status.closed_position is None or status.open_position is None:
+        closed, opened = NiceBidiPositionController._encoder_bounds(status)
+        if closed is None or opened is None:
             raise HomeAssistantError("Nice encoder endpoints are not available")
-        lower = min(status.closed_position, status.open_position)
-        upper = max(status.closed_position, status.open_position)
+        lower = math.ceil(min(closed, opened))
+        upper = math.floor(max(closed, opened))
+        if lower > upper:
+            raise HomeAssistantError("No encoder value fits the reported endpoints")
         return max(lower, min(upper, raw))

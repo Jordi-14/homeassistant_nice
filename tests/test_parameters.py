@@ -20,7 +20,8 @@ from tests.conftest import make_device_info
 
 
 def test_metadata_keeps_raw_width_order_and_round_trips() -> None:
-    raw = bytes.fromhex("82000a010000e8030200")
+    # Native INFO constraints are network-order; only the value is little-endian.
+    raw = bytes.fromhex("82000a01000003e80002")
     info = decode_dmp_info(raw)
     assert info.byte_order == "little" and info.size == 2 and info.raw == raw
     repository = ParameterRepository(3)

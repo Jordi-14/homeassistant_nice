@@ -127,6 +127,7 @@ class DiagnosticRuntime:
         self._remove_tick = None
         self._attempts = {}
         self._samples = {}
+        self._hardware_raw_samples = {}
         self._generation = 0
         self.event_counters = {}
 
@@ -172,7 +173,10 @@ class DiagnosticRuntime:
             ):
                 continue
             try:
-                result = self._decode(definition, bytes.fromhex(raw), info)
+                payload = bytes.fromhex(raw)
+                if len(payload) > MAX_DIAGNOSTIC_BYTES:
+                    continue
+                result = self._decode(definition, payload, info)
             except ValueError:
                 continue
             observation = self._owner.parameters.observation_for(address)
@@ -181,6 +185,8 @@ class DiagnosticRuntime:
                 observed_monotonic=captured, received_at=datetime.now(UTC).isoformat(), source="poll"
             )
             self._samples[key] = result
+            if key in {"hardware", "inverter"}:
+                self._hardware_raw_samples[key] = payload
             self._attempts[key] = captured
             if key in {"hardware", "inverter"}:
                 self._owner.incidents.add(
@@ -250,6 +256,7 @@ class DiagnosticRuntime:
         self._generation += 1
         self._attempts.clear()
         self._samples.clear()
+        self._hardware_raw_samples.clear()
         self.event_counters.clear()
 
     def schedule(self):
@@ -363,6 +370,8 @@ class DiagnosticRuntime:
                 return
             if info is not None:
                 owner.parameters.record_info(address, info)
+                if key == "hardware":
+                    owner._reinterpret_hardware_metadata()
             else:
                 state = owner.parameters.support_for(address, "info")
                 owner.parameters.record_info(
@@ -467,6 +476,8 @@ class DiagnosticRuntime:
                 }
             else:
                 self._samples[key] = self._decode(definition, raw, info)
+                if key in {"hardware", "inverter"}:
+                    self._hardware_raw_samples[key] = raw
         self._attempts[key] = time.monotonic()
         self._samples.setdefault(key, {})["observed_monotonic"] = time.monotonic()
         self._samples[key]["received_at"] = datetime.now(UTC).isoformat()
@@ -621,6 +632,14 @@ class DiagnosticRuntime:
                     nhk_counter_channel=dict(self.event_counters),
                     nhk_to_dmp_mapping="not_established",
                 )
+            if key in self._hardware_raw_samples and sample.get("state") not in {"blocked", "unsupported"}:
+                metadata = self._owner.parameters.info_for(
+                    self._owner.parameters.address(*definition.register)
+                )
+                decoded = self._decode(definition, self._hardware_raw_samples[key], metadata)
+                if sample.get("last_read_error"):
+                    decoded.pop("state", None)
+                sample.update(decoded)
             captured = self._samples[key].get("observed_monotonic")
             result = {
                 **sample,

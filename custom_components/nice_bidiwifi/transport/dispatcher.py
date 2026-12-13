@@ -31,6 +31,7 @@ class _PendingExchange:
     post_response_listen_seconds: float
     frames: list[bytes] = field(default_factory=list)
     matched: bool = False
+    cancelled: bool = False
     post_response_deadline: float | None = None
 
 
@@ -204,6 +205,12 @@ class ResponseDispatcher:
                         and not self._event_callbacks
                         and not self._failure_callbacks
                     ):
+                        # Make retirement visible before releasing the condition.
+                        # Otherwise a new begin_exchange can see an alive but
+                        # exiting reader, skip start(), and lose its sole reader.
+                        if self._reader_thread is threading.current_thread():
+                            self._reader_thread = None
+                        self._condition.notify_all()
                         return
                     self._condition.wait(timeout=0.01)
                 continue
@@ -249,43 +256,54 @@ class ResponseDispatcher:
     ) -> None:
         """Retain a bounded compatibility window around one response."""
         if len(pending.frames) >= _MAX_EXCHANGE_FRAMES:
-            pending.frames.pop(0)
+            # A burst of unsolicited events must not evict the real response
+            # before its waiter runs. Preserve the first correlated response.
+            keep = next((i for i, value in enumerate(pending.frames)
+                         if response_matches(value, pending.expected_type, pending.expected_id)), None)
+            discard = 1 if keep == 0 else 0
+            pending.frames.pop(discard)
         pending.frames.append(frame)
 
-    def exchange(
-        self,
-        request: bytes,
-        *,
-        expected_type: str | None,
-        expected_id: int | None,
-        timeout: float,
+    def begin_exchange(
+        self, request: bytes, *, expected_type: str | None,
+        expected_id: int | None, timeout: float,
         post_response_listen_seconds: float = 0.0,
-        interrupt: Callable[[], bool] | None = None,
-    ) -> list[bytes]:
-        """Send a request and collect its correlated response plus adjacent events.
+    ) -> ExchangeTicket:
+        """Send once and return a correlated reply ticket without waiting for it.
 
-        ``interrupt`` ends the post-response listening window early. Frames
-        arriving afterwards are still published as unsolicited events.
+        The caller serializes signing and sending. Reply waits can overlap; the
+        sole reader and request IDs keep unrelated and out-of-order replies apart.
         """
-        pending = _PendingExchange(
-            expected_type=expected_type,
-            expected_id=expected_id,
-            post_response_listen_seconds=max(0.0, post_response_listen_seconds),
-        )
-        deadline = time.monotonic() + timeout
+        pending = _PendingExchange(expected_type, expected_id,
+                                   max(0.0, post_response_listen_seconds))
+        ticket = ExchangeTicket(self, pending, time.monotonic() + timeout)
         with self._condition:
             if self._closed:
                 raise OSError("response dispatcher is closed")
             if self._failure is not None:
                 raise OSError(str(self._failure)) from self._failure
+            if len(self._pending) >= 32:
+                raise OSError("Too many pending Nice responses")
+            if any(p.expected_type == expected_type and p.expected_id == expected_id
+                   for p in self._pending):
+                raise ValueError("Duplicate pending Nice request ID")
             self._pending.append(pending)
             self._active_sends += 1
-
         try:
             self._send(request)
             self.start()
+        except BaseException:
+            ticket.cancel()
+            raise
+        return ticket
+
+    def _wait(self, ticket, *, interrupt=None, join_idle=False):
+        pending = ticket.pending
+        try:
             with self._condition:
                 while True:
+                    if pending.cancelled:
+                        raise OSError("Nice response wait was cancelled")
                     if self._failure is not None:
                         raise OSError(str(self._failure)) from self._failure
                     if self._closed:
@@ -299,32 +317,33 @@ class ResponseDispatcher:
                             return list(pending.frames)
                         wait_until = post_deadline
                         if interrupt is not None:
-                            wait_until = min(
-                                wait_until, now + _INTERRUPT_CHECK_SECONDS
-                            )
+                            wait_until = min(wait_until, now + _INTERRUPT_CHECK_SECONDS)
                     else:
-                        if now >= deadline:
+                        if now >= ticket.deadline:
                             return list(pending.frames)
-                        wait_until = deadline
+                        wait_until = ticket.deadline
                     self._condition.wait(timeout=max(0.0, wait_until - now))
         finally:
-            stop_idle_reader = False
             with self._condition:
                 if pending in self._pending:
                     self._pending.remove(pending)
-                stop_idle_reader = (
-                    not self._pending
-                    and not self._event_callbacks
-                    and not self._failure_callbacks
-                )
+                stop_idle = not self._pending and not self._event_callbacks and not self._failure_callbacks
                 reader = self._reader_thread
                 self._condition.notify_all()
-            if (
-                stop_idle_reader
-                and reader is not None
-                and reader is not threading.current_thread()
-            ):
+            if join_idle and stop_idle and reader is not None and reader is not threading.current_thread():
                 reader.join(timeout=1.0)
+
+    def exchange(
+        self, request: bytes, *, expected_type: str | None,
+        expected_id: int | None, timeout: float,
+        post_response_listen_seconds: float = 0.0,
+        interrupt: Callable[[], bool] | None = None,
+    ) -> list[bytes]:
+        """Compatibility exchange, including its optional adjacent-event window."""
+        ticket = self.begin_exchange(request, expected_type=expected_type,
+            expected_id=expected_id, timeout=timeout,
+            post_response_listen_seconds=post_response_listen_seconds)
+        return self._wait(ticket, interrupt=interrupt, join_idle=True)
 
     def close(self) -> None:
         """Stop the reader, release pending requests, and close the transport.
@@ -398,3 +417,22 @@ class ResponseDispatcher:
             self.transport.close()
         except OSError:
             _LOGGER.debug("Nice transport close failed", exc_info=True)
+
+
+@dataclass(eq=False, slots=True)
+class ExchangeTicket:
+    """One sent request; cancelling its wait never retries or unsends it."""
+
+    dispatcher: ResponseDispatcher
+    pending: _PendingExchange
+    deadline: float
+
+    def result(self) -> list[bytes]:
+        return self.dispatcher._wait(self)
+
+    def cancel(self) -> None:
+        with self.dispatcher._condition:
+            self.pending.cancelled = True
+            if self.pending in self.dispatcher._pending:
+                self.dispatcher._pending.remove(self.pending)
+            self.dispatcher._condition.notify_all()

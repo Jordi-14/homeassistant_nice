@@ -34,6 +34,7 @@ from custom_components.nice_bidiwifi.parity import (  # noqa: E402
 )
 from custom_components.nice_bidiwifi.protocol.t4.settings import (  # noqa: E402
     ADDITIONAL_SETTINGS,
+    APP_SETTINGS,
 )
 
 
@@ -149,13 +150,17 @@ def documents() -> dict[str, str]:
         "",
         "Additional configuration sensors are disabled by default. Enabling one requests its reviewed INFO and scalar GET, without a broad speculative scan. Reads wait while moving/calibrating, run below status and user controls, and refresh in small batches. Metadata distinguishes missing, unsupported, undecoded and available values. Sensor attributes retain raw values and unresolved reasons; observation times and original read sources remain in downloaded diagnostics rather than entity history.",
         "",
-        "Indexed replies use exact target/index echoes and separate element entities. A generic element index is never labelled M1/M2 or converted to a combined gate percentage. Indexed writes stay blocked until the identity and write layout are verified. Arrays larger than the bounded element limit are not scanned.",
+        "Indexed replies use exact target/index echoes and separate element entities. The app's 25 bound motor settings use its explicit M(index + 1) naming and one-byte indexed SET codec, with controller INFO ranges/scales, fresh Pro-menu permission, administrator and stationary guards. The complete vector is read before a write; target and peer values are read back afterward, with no replay or corrective write. Other indexed parameters remain generic read-only elements; wider-index SETs and arrays larger than 16 are not enabled. Per-motor coordinates do not become a combined gate percentage. See [indexed motor beta](indexed_motor_parameters.md).",
         "",
         f"{len(ADDITIONAL_SETTINGS)} additional scalar/enum settings use the reviewed controller bindings, complete INFO and fresh menu evidence. Explicit Pro controls mode selects the installer columns, following the reviewed Pro app path. Fresh module-admin access, stationary/calibration guards, target/session identity, exact ranges/options, one-send and readback checks remain mandatory. Device rejection is never overridden. Additional controls are enabled and visible when their metadata and menu support are verified; no controller value is changed simply by enabling the mode.",
         "",
+        f"The parameter-parity beta adds {len(APP_SETTINGS)} ordinary Pro-menu scalar definitions from the audited candidate set. They use controller INFO bounds and types, not a byte-sized default range. A shared native-derived interpreter handles 17 function-code mappings and 40 display-format mappings, numeric/signed values, units, text reads, bit/hex representations, key/index/string option lists and virtual-position ratios. Procedure, secret and unverified structured formats do not become generic writable fields. Pro aliases for existing raw settings use the same INFO-driven interpretation; legacy raw entity identities and integer APIs remain compatibility adapters. See [parameter parity beta](controller_parameter_parity.md).",
+        "",
+        "App-identified current-position vectors have separate read-only M1...Mn sensors. Enabled telemetry uses best-effort one-second moving reads and five-second idle reads, with preemption, session fences, polling preferences, device-health and installer-ownership guards. Unsupported element reads are not repeated. These coordinates never become an averaged overall cover position. Other parameter reads remain on the stationary small-batch refresh path.",
+        "",
         "## Pro controls and authorization",
         "",
-        "Pro selects installer permission columns for normal parameter SET requests. Its reviewed local PIN check compares against app-cached data rather than producing a separate device-role token. The b16 requirement for an invented controller-role proof is removed. HA's explicit Pro controls option selects a menu profile, not an authenticated controller role. Actual module authorization and controller replies remain authoritative. Password registers are not probed or modified to enable this mode, and unknown/indexed layouts remain blocked.",
+        "Pro selects installer permission columns for normal parameter SET requests. Its reviewed local PIN check compares against app-cached data rather than producing a separate device-role token. The b16 requirement for an invented controller-role proof is removed. HA's explicit Pro controls option selects a menu profile, not an authenticated controller role. Actual module authorization and controller replies remain authoritative. Password registers are not probed or modified to enable this mode. Unknown formats and indexed parameters outside the reviewed motor contract remain blocked.",
         "",
         "Unknown wire formats, units, per-motor layouts, additional Pro actions and unverified bindings remain listed in the gap report. New clues should fill a decoder, binding, profile or index identity under these contracts, without replacing the HA adapters.",
         "",
@@ -174,11 +179,13 @@ def documents() -> dict[str, str]:
     ]
     for definition in PARAMETERS:
         binding = (
+            "DEP/01/C1/" + f"{definition.motor_action[0] * 16 + {'stop': 0, 'open': 1, 'close': 2}[definition.motor_action[1]]:02X}"
+            if definition.motor_action is not None else
             "/".join(f"{value:02X}" for value in definition.binding)
             if definition.binding
             else "unresolved"
         )
-        read = definition.existing_read or (
+        read = "feedback-watched motor cover/stop" if definition.motor_action is not None else definition.existing_read or (
             "selective INFO/GET"
             if definition.safe_read
             else "existing action"
@@ -186,6 +193,8 @@ def documents() -> dict[str, str]:
             else "blocked"
         )
         write = (
+            "Pro/admin + comparable position INFO; supervised motor cover"
+            if definition.motor_action is not None else
             "existing t4." + definition.reviewed_action
             if definition.reviewed_action
             else "Pro controls + current menu/INFO"
@@ -253,7 +262,7 @@ def documents() -> dict[str, str]:
         "",
         "## Hardware, inverter and power",
         "",
-        "BlueBus and I/O use the reviewed decoders and installed-item masks. Hardware D2 and inverter D4 use the same app hardware decoder with controller-supplied availability and scales. Motor 1 and motor 2 fields remain distinct. Primary service-voltage and temperature values are included where descriptors make them available. Missing installation metadata is explicit; no aggregate motor percentage is invented.",
+        "BlueBus and I/O use the reviewed decoders and installed-item masks. Hardware D2 and inverter D4 use the same app hardware decoder with controller-supplied availability and scales. Motor 1 and motor 2 fields remain distinct. Primary service-voltage and temperature sensors use that same INFO-aware result. Temperature uses the native sign-magnitude word without the earlier unconfirmed −9 adjustment. Explicit unavailable descriptors suppress primary fields; installed zero and unsigned non-temperature high-bit values are retained. Missing installation metadata keeps the legacy non-percent fallback explicit; no aggregate motor percentage is invented.",
         "",
         "Optional diagnostic cards are disabled by default. Enabling I/O/hardware monitoring adds only the reviewed D1/D2 GETs to moving polls. Inverter moving reads require complete verified D4 INFO descriptors first. User commands and Stop keep priority. Failed reads do not refresh the capture age of retained evidence, and late results after reconnect/shutdown are discarded.",
         "",

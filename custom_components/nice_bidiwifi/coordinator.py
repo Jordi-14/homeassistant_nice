@@ -19,6 +19,7 @@ from homeassistant.util import dt as dt_util
 
 from .calibration import NiceBidiCalibrationController
 from .capabilities import NiceCapabilityService
+from .motor_control import MotorControlRuntime
 from .calibration_constants import (  # noqa: F401 - re-exported for compatibility.
     CALIBRATION_COMMAND_PAUSE_SECONDS,
     CALIBRATION_ENDPOINT_TOLERANCE,
@@ -91,6 +92,7 @@ from .const import (
     MOVING_UPDATE_INTERVAL,
 )
 from .protocol.nhk.status import NHK_STATUS_FIELD_KEYS
+from .protocol.t4.io import decode_hardware_diagnostic
 from .errors import (
     DMP_STATUS_COMMAND_ONLY_ERROR_CODES,
     DMP_STATUS_NHK_FALLBACK_ERROR_CODES,
@@ -119,7 +121,8 @@ from .models.commands import (
 )
 from .models.config import NiceEntryConfig
 from .protocol.t4.info import decode_version_entry
-from .protocol.t4.settings import SETTINGS, SETTINGS_BY_REGISTER, DmpSetting
+from .protocol.t4.settings import SETTINGS, SETTINGS_BY_REGISTER, TYPED_SETTINGS_BY_REGISTER, DmpSetting
+from .protocol.t4.motors import MAX_MOTOR_ELEMENTS, MOTOR_SETTINGS
 from .protocol.t4.status import STATUS_FIELD_REGISTERS
 from .protocol.t4.actions import T4_ACTION_BY_KEY
 from .write_policy import dmp_write_block_reason
@@ -176,6 +179,7 @@ LIMITS_STORAGE_VERSION = 1
 # normal open positions vary by ~5 % (5024-5271); the fault left 39, 66 and 3018 (-42 %)
 LIMITS_DROP_RATIO = 0.75
 # Read-only registers shown with the scale from their INFO (electric lock, suction cup, starting torque time).
+POSITION_INFO_REGISTERS = ((0x04, 0x11), (0x04, 0x18), (0x04, 0x19))
 SCALED_REGISTERS = ((0x04, 0x5A), (0x04, 0x5C), (0x04, 0x91))
 # INFO of 04/D1 (installed inputs/outputs) and 04/D2 (available fields, percent scale)
 DIAGNOSTIC_INFO_REGISTERS = ((0x04, 0xD1), (0x04, 0xD2))
@@ -289,6 +293,7 @@ class NiceBidiDataUpdateCoordinator(
         self.incidents = IncidentTimeline(entry.data)
         self.diagnostic_runtime = DiagnosticRuntime(self)
         self.access = AccessManagement(self)
+        self.motor_control = MotorControlRuntime(self)
         self.lifecycle = LifecycleRuntime(self)
         self.ecosystem = EcosystemRuntime(self)
         self.event_controller = NiceEventController(self)
@@ -363,6 +368,7 @@ class NiceBidiDataUpdateCoordinator(
         if token.generation != self.observations.generation or self.observations.closed:
             return self.data or self.observations.snapshot()
         status = self.event_controller.prepare_polled_obstacle(status)
+        status = self.position_controller.normalize_polled_position(status)
         status = self.observations.apply_poll(status, token)
         status = self.event_controller.reconcile_polled_obstacle(status)
         self.event_controller.diagnostic_reports.observe_state(status.state)
@@ -406,9 +412,12 @@ class NiceBidiDataUpdateCoordinator(
         or a missing reply the next poll tries again, at most SETTING_INFO_ATTEMPTS times.
         """
         targets = [
+            (self.register_info, f"{group:02X}/{parameter:02X}", group, parameter)
+            for group, parameter in POSITION_INFO_REGISTERS
+        ] + [
             (self.setting_info, setting.key, setting.group, setting.parameter)
             for setting in SETTINGS.values()
-            if not setting.requires_menu_permission or self.controller_menu.enabled
+            if not setting.requires_menu_permission
         ] + [
             (self.register_info, f"{group:02X}/{parameter:02X}", group, parameter)
             for group, parameter in SCALED_REGISTERS + DIAGNOSTIC_INFO_REGISTERS
@@ -419,6 +428,8 @@ class NiceBidiDataUpdateCoordinator(
             cached = self.parameters.info_for(self.parameters.address(group, parameter))
             if cached is not None:
                 store[key] = cached
+                if (group, parameter) == (4, 0xD2):
+                    self._reinterpret_hardware_metadata()
                 continue
             try:
                 info = await self.hass.async_add_executor_job(
@@ -434,6 +445,8 @@ class NiceBidiDataUpdateCoordinator(
             if info is not None:
                 store[key] = info
                 self.parameters.record_info(self.parameters.address(group, parameter), info)
+                if (group, parameter) == (4, 0xD2):
+                    self._reinterpret_hardware_metadata()
         if self.controller_configuration is None:
             try:
                 self.controller_configuration = await self._async_read_controller_configuration()
@@ -442,11 +455,49 @@ class NiceBidiDataUpdateCoordinator(
                 return
             except Exception as err:  # noqa: BLE001 - optional identity
                 _LOGGER.debug("Nice 04/03 configuration not available: %r", err)
-        loaded = len(self.setting_info) + len(self.register_info)
+        loaded = sum(key in store for store, key, _group, _parameter in targets)
         _LOGGER.debug("Nice INFO read for %d of %d registers", loaded, len(targets))
         self._setting_info_attempts += 1
         if (loaded < len(targets) or self.controller_configuration is None) and self._setting_info_attempts < SETTING_INFO_ATTEMPTS:
             self._setting_info_task = None
+        self.async_update_listeners()
+
+    def _reinterpret_hardware_metadata(self) -> None:
+        """Apply new hardware descriptors to cached bytes, retaining capture/health."""
+        if self.observations.closed:
+            return
+        info = self.parameters.info_for(self.parameters.address(4, 0xD2))
+        if info is None:
+            return
+
+        def reinterpret(status):
+            if status is None or "04/D2" not in status.registers:
+                return status
+            try:
+                raw = bytes.fromhex(status.registers["04/D2"])
+            except ValueError:
+                return status
+            values = decode_hardware_diagnostic(raw, info, include_primary=True)
+            return replace(
+                status,
+                motor_temperature=values.get("motor_temperature") if values is not None else None,
+                service_voltage=values.get("service_voltage") if values is not None else None,
+            )
+
+        self._extended_status_cache = reinterpret(self._extended_status_cache)
+        current = self.data
+        projected = reinterpret(current)
+        if current is None or projected is current:
+            return
+        fields = {
+            "motor_temperature": projected.motor_temperature,
+            "service_voltage": projected.service_voltage,
+        }
+        if all(getattr(current, name) == value for name, value in fields.items()):
+            return
+        self.observations.seed(current)
+        # INFO is new interpretation, not a new successful measurement/read.
+        self.data = self.observations.reinterpret_fields(fields)
         self.async_update_listeners()
 
     @property
@@ -466,6 +517,21 @@ class NiceBidiDataUpdateCoordinator(
 
     def _track_controller_limits(self, status: NiceBidiStatus) -> None:
         """Flag a sharp drop of the controller open position (runs on the loop)."""
+        # A motor vector is not a whole-gate encoder reference. This also
+        # discards baselines saved before indexed INFO was discovered.
+        core_info = [self.parameters.info_for(self.parameters.address(4, p))
+                     for p in (0x11, 0x18, 0x19)]
+        hints = core_info if all(core_info) else core_info + [
+            self.parameters.info_for(self.parameters.address(4, p)) for p in (0x12, 0x13)
+        ]
+        if any(info is not None and info.indexed and info.array_size != 1 for info in hints):
+            if self._last_open_position is not None:
+                self._last_open_position = None
+                self.tasks.create(self._limits_store.async_save({}), "nice-limits-save")
+            if self.diagnostic_state.limits_changed is not None:
+                self.diagnostic_state.limits_changed = None
+                ir.async_delete_issue(self.hass, DOMAIN, self._limits_issue_id)
+            return
         opened = status.open_position
         baseline = self._last_open_position
         if opened is None:
@@ -735,7 +801,7 @@ class NiceBidiDataUpdateCoordinator(
         cached = self._extended_status_cache
         if cached is None:
             return status
-        registers = dict(cached.registers)
+        registers = {key: value for key, value in cached.registers.items() if not key.startswith("Position/")}
         registers.update(status.registers)
         values = {
             name: getattr(status if STATUS_FIELD_REGISTERS.get(name) in status.registers else cached, name)
@@ -803,6 +869,9 @@ class NiceBidiDataUpdateCoordinator(
 
     async def async_send_action(self, action: str) -> None:
         """Send an open, close, or stop command."""
+        if action not in {"open", "close", "stop"}:
+            raise HomeAssistantError("Gate action must be open, close or stop")
+        await self.motor_control.async_interrupt()
         self.access.control_guard()
         self.lifecycle.control_guard(action)
         await self.position_controller._async_cancel_position_target()
@@ -818,6 +887,7 @@ class NiceBidiDataUpdateCoordinator(
             raise HomeAssistantError(
                 f"Nice T4 action {action!r} is not advertised by this device"
             )
+        await self.motor_control.async_interrupt()
         self.access.control_guard()
         self.lifecycle.control_guard(action)
         await self.position_controller._async_cancel_position_target()
@@ -862,9 +932,14 @@ class NiceBidiDataUpdateCoordinator(
         value: int,
         *,
         size: int = 1,
+        expected_info=None,
+        expected_ratio=None,
+        setting_override=None,
     ) -> None:
         """Write a BusT4/DMP register and refresh extended status."""
-        setting = SETTINGS_BY_REGISTER.get((group, parameter))
+        setting = setting_override or SETTINGS_BY_REGISTER.get((group, parameter))
+        if setting_override is not None and TYPED_SETTINGS_BY_REGISTER.get((group, parameter)) != setting_override:
+            raise HomeAssistantError("Unknown typed parameter definition")
         if setting is None:
             raise HomeAssistantError("Nice DMP write is not in the reviewed parameter catalog")
         block_reason = dmp_write_block_reason(self.device_info, group, parameter)
@@ -879,6 +954,10 @@ class NiceBidiDataUpdateCoordinator(
                 await self.controller_menu.async_prepare_write(setting)
             except NiceBidiError as error:
                 raise HomeAssistantError(str(error)) from error
+        info = self.parameters.metadata(setting)
+        if info and info.function_type == 11:
+            await self.configuration.async_refresh_ratio(force=True)
+        self._require_parameter_context(setting, expected_info, expected_ratio)
         if reason := self.setting_write_block_reason(setting):
             raise HomeAssistantError(f"Nice setting {setting.key} cannot be written: {reason}")
         try:
@@ -914,41 +993,109 @@ class NiceBidiDataUpdateCoordinator(
         await self.calibration_controller._async_cancel_calibration(
             reason=f"config_write:{group:02X}/{parameter:02X}"
         )
-        await self._async_write_dmp_register(group, parameter, value, size=size)
+        await self._async_write_dmp_register(group, parameter, value, size=size, expected_info=expected_info, expected_ratio=expected_ratio, setting_override=setting_override)
+
+    async def async_write_indexed_setting(self, setting: DmpSetting, value: int, index: int, *, expected_info=None, expected_ratio=None) -> None:
+        """Change one app-identified motor element; read back the complete vector."""
+        if MOTOR_SETTINGS.get((setting.group, setting.parameter)) != setting:
+            raise HomeAssistantError("Motor setting is not in the reviewed catalog")
+        if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < MAX_MOTOR_ELEMENTS:
+            raise HomeAssistantError("Invalid motor index")
+        async with self.configuration.motor_write_lock:
+            self.lifecycle.require_idle()
+            self.access.stationary_guard()
+            try:
+                await self.controller_menu.async_prepare_write(setting)
+                await self.access.async_prepare_admin()
+                info = self.parameters.metadata(setting)
+                if info and info.function_type == 11:
+                    await self.configuration.async_refresh_ratio(force=True)
+                self._require_parameter_context(setting, expected_info, expected_ratio)
+                prepared = self._prepare_indexed_parameter_write(setting, value, index)
+                if expected_info is not None and prepared.metadata != expected_info:
+                    raise NiceParameterError("Motor metadata changed; refresh the control before writing")
+                generation = self.observations.generation
+                baseline = {}
+                for element in range(prepared.metadata.array_size):
+                    raw = await self.hass.async_add_executor_job(partial(
+                        self.client.read_dmp_indexed, setting.group, setting.parameter, element, preemptible=True,
+                    ))
+                    if generation != self.observations.generation:
+                        raise NiceParameterError("Motor read belongs to an obsolete session")
+                    observed = self.parameters.observe(self.parameters.address(setting.group, setting.parameter, index=element), raw)
+                    if observed.raw_value is None:
+                        raise NiceParameterError("All motor values must be readable before writing one element")
+                    self.parameters.validate_motor_value(prepared.metadata, observed.raw_value)
+                    baseline[element] = observed.raw_value
+                    if self._prepare_indexed_parameter_write(setting, value, index) != prepared:
+                        raise NiceParameterError("Motor metadata changed before writing")
+                await self.position_controller._async_cancel_position_target()
+                await self._async_write_dmp_register(setting.group, setting.parameter, value,
+                                                   index=index, indexed_baseline=baseline, indexed_generation=generation, expected_info=expected_info, expected_ratio=expected_ratio)
+            except NiceBidiError as error:
+                raise HomeAssistantError(str(error)) from error
+
+    def _prepare_indexed_parameter_write(self, setting, value, index):
+        if self.motor_control.busy:
+            raise NiceParameterError("Configuration writes are blocked during individual motor movement")
+        self.configuration.sync_session()
+        self.lifecycle.require_idle()
+        self.controller_menu.require_permission(setting)
+        self.access.require_admin()
+        self.access.stationary_guard()
+        return self.parameters.prepare_indexed_write(setting, value, index)
 
     async def async_write_setting(
         self,
         setting: DmpSetting,
         value: int,
+        *, expected_info=None, expected_ratio=None,
     ) -> None:
         """Write one reviewed semantic DMP setting."""
-        if SETTINGS_BY_REGISTER.get((setting.group, setting.parameter)) != setting:
+        if setting not in (SETTINGS_BY_REGISTER.get((setting.group, setting.parameter)), TYPED_SETTINGS_BY_REGISTER.get((setting.group, setting.parameter))):
             raise HomeAssistantError("Nice setting is not in the reviewed parameter catalog")
-        if reason := self.setting_write_block_reason(setting):
+        # This is only preflight. The write below renews menu/admin evidence,
+        # then checks the strict deadline again before preparing and dispatching.
+        if reason := self.setting_write_block_reason(setting, for_display=True):
             raise HomeAssistantError(f"Nice setting {setting.key} cannot be written: {reason}")
         await self.async_write_dmp_register(
             setting.group,
             setting.parameter,
             value,
             size=setting.size,
+            **({"setting_override": setting} if SETTINGS_BY_REGISTER.get((setting.group, setting.parameter)) != setting else {}),
+            **({"expected_info": expected_info, "expected_ratio": expected_ratio} if expected_info is not None else {}),
         )
+
+    def _require_parameter_context(self, setting, expected_info, expected_ratio):
+        if setting.local_only and self.active_connection_route != "local":
+            raise HomeAssistantError("The app restricts this parameter to a local connection")
+        if expected_info is not None and self.parameters.metadata(setting) != expected_info:
+            raise HomeAssistantError("Controller metadata changed; refresh the control before writing")
+        if expected_ratio is not None and self.configuration.position_ratio() != expected_ratio:
+            raise HomeAssistantError("Controller transformation ratio changed; refresh the control before writing")
 
     def setting_write_block_reason(
         self,
         setting: DmpSetting,
+        *, for_display=False,
     ) -> str | None:
         """Return a device-specific block reason for a reviewed setting."""
+        if self.motor_control.busy:
+            return "Configuration writes are blocked during individual motor movement"
         if self.controller_menu.requires_menu(setting):
             try:
-                self.controller_menu.require_permission(setting)
+                self.controller_menu.require_permission(setting, for_display=for_display)
             except NiceParameterError as error:
                 return str(error)
         self.configuration.sync_session()
         self.parameters.setting_info = self.setting_info
-        return self.parameters.block_reason(setting, self.device_info)
+        return self.parameters.block_reason(setting, self.device_info, for_display=for_display)
 
     def _prepare_parameter_write(self, setting: DmpSetting, value: int):
         """Validate before side effects and again after asynchronous boundaries."""
+        if self.motor_control.busy:
+            raise NiceParameterError("Configuration writes are blocked during individual motor movement")
         self.configuration.sync_session()
         if self.controller_menu.requires_menu(setting):
             self.controller_menu.require_permission(setting)
@@ -957,9 +1104,7 @@ class NiceBidiDataUpdateCoordinator(
         if self.calibration_controller.calibration_state == CALIBRATION_STATE_RUNNING:
             raise NiceParameterError("configuration write blocked during calibration")
         self.parameters.setting_info = self.setting_info
-        dynamic_max = None
-        if setting.dynamic_max_field and self.data is not None:
-            dynamic_max = getattr(self.data, setting.dynamic_max_field) or self.data.open_position
+        dynamic_max = self.parameters.dynamic_maximum(setting, self.data)
         return self.parameters.prepare_write(setting, value, device=self.device_info, dynamic_max=dynamic_max)
 
     async def _async_execute_command(self, command: NiceCommand, operation, *, label="command") -> NiceCommandResult:
@@ -998,6 +1143,8 @@ class NiceBidiDataUpdateCoordinator(
     def _control_dispatch_guard(self, action):
         require_gate_adapter(self.device_info)
         try:
+            if self.motor_control.busy and action not in {"stop", "stop_remote"}:
+                raise HomeAssistantError("An individual motor movement is active")
             if self.observations.closed and action not in {"stop", "stop_remote"}:
                 raise HomeAssistantError("Integration is shutting down")
             self.access.control_guard()
@@ -1080,17 +1227,12 @@ class NiceBidiDataUpdateCoordinator(
         status = self.data
         if status is None:
             return None
-        raw_by_action = {
-            DEP_ACTION_PARTIAL_OPEN_1: status.partial_open_1_position,
-            DEP_ACTION_PARTIAL_OPEN_2: status.partial_open_2_position,
-            DEP_ACTION_PARTIAL_OPEN_3: status.partial_open_3_position,
-        }
-        raw = raw_by_action.get(action)
-        if raw is None or status.closed_position is None or status.open_position is None:
-            return None
-        if status.closed_position == status.open_position:
-            return None
-        return self.position_controller._percent_for_raw(status, raw)
+        parameter = {
+            DEP_ACTION_PARTIAL_OPEN_1: 0x21,
+            DEP_ACTION_PARTIAL_OPEN_2: 0x22,
+            DEP_ACTION_PARTIAL_OPEN_3: 0x23,
+        }.get(action)
+        return self.parameters.partial_open_percent(parameter, status) if parameter is not None else None
 
     async def _async_write_dmp_register(
         self,
@@ -1100,13 +1242,23 @@ class NiceBidiDataUpdateCoordinator(
         *,
         size: int = 1,
         refresh: bool = True,
+        index: int | None = None,
+        indexed_baseline: dict[int, int] | None = None,
+        indexed_generation: int | None = None,
+        expected_info=None,
+        expected_ratio=None,
+        setting_override=None,
     ) -> None:
         """Validate a reviewed parameter, write once and verify only that value."""
-        setting = SETTINGS_BY_REGISTER.get((group, parameter))
+        setting = setting_override or (MOTOR_SETTINGS if index is not None else SETTINGS_BY_REGISTER).get((group, parameter))
+        if setting_override is not None and TYPED_SETTINGS_BY_REGISTER.get((group, parameter)) != setting_override:
+            raise HomeAssistantError("Unknown typed parameter definition")
         if setting is None:
             raise HomeAssistantError("Nice DMP write is not in the reviewed parameter catalog")
+        self._require_parameter_context(setting, expected_info, expected_ratio)
         try:
-            prepared = self._prepare_parameter_write(setting, value)
+            prepared = (self._prepare_indexed_parameter_write(setting, value, index)
+                        if index is not None else self._prepare_parameter_write(setting, value))
         except NiceParameterError as err:
             raise HomeAssistantError(f"Nice setting {setting.key} cannot be written: {err}") from err
         self.lifecycle.require_idle()
@@ -1115,6 +1267,8 @@ class NiceBidiDataUpdateCoordinator(
         except NiceBidiError as error:
             raise HomeAssistantError(str(error)) from error
         command_name = f"dmp_{group:02X}_{parameter:02X}_set"
+        if index is not None:
+            command_name = f"dmp_{group:02X}_{parameter:02X}_index_{index}_set"
         size = len(prepared.payload)
         command = NiceCommand(
             key=command_name,
@@ -1124,15 +1278,20 @@ class NiceBidiDataUpdateCoordinator(
                 ("parameter", parameter),
                 ("value", value),
                 ("size", size),
-            ),
+            ) + ((("index", index),) if index is not None else ()),
         )
         def before_dispatch():
+            self._require_parameter_context(setting, expected_info, expected_ratio)
+            if index is not None and (indexed_generation is None or indexed_generation != self.observations.generation):
+                raise NiceParameterError("Motor baseline belongs to an obsolete session")
             self.lifecycle.require_idle_at_dispatch()
             self.access.require_admin()
             self.access.stationary_guard()
-            current = self._prepare_parameter_write(setting, value)
-            if current.payload != prepared.payload or current.byte_order != prepared.byte_order:
+            current = (self._prepare_indexed_parameter_write(setting, value, index)
+                       if index is not None else self._prepare_parameter_write(setting, value))
+            if current != prepared:
                 raise NiceParameterError("controller metadata changed before dispatch; retry the setting")
+        readback_generation = self.observations.generation
         result = await self._async_execute_command(command,
             partial(self.client.write_parameter, prepared, before_dispatch=before_dispatch), label="DMP write")
         # Verification is a read, not a retry of the potentially completed write.
@@ -1141,7 +1300,8 @@ class NiceBidiDataUpdateCoordinator(
         readback_failure = None
         try:
             raw = await self.hass.async_add_executor_job(partial(
-                self.client.read_dmp_value, group, parameter, preemptible=True,
+                self.client.read_dmp_indexed if index is not None else self.client.read_dmp_value,
+                group, parameter, *([index] if index is not None else []), preemptible=True,
             ))
         except (NiceBidiError, OSError) as err:
             verification_error = type(err).__name__
@@ -1149,24 +1309,59 @@ class NiceBidiDataUpdateCoordinator(
         # Another command may have completed while this readback was waiting.
         if self.command_executor.state.last_result is not result:
             return
+        if index is not None and readback_generation != self.observations.generation:
+            self.command_executor.state.last_result = replace(result, verification=CommandVerification.UNAVAILABLE,
+                details=(*result.details, ("readback_error", "obsolete_session")))
+            self.async_update_listeners()
+            return
         if readback_failure is not None and not isinstance(readback_failure, (NiceReadPreemptedError, NiceResponseError)):
             self._set_connection_state(
                 CONNECTION_STATE_AUTH_FAILED if isinstance(readback_failure, NiceBidiAuthError) else CONNECTION_STATE_FAILED
             )
             self.connection_runtime.last_error = f"Setting sent; readback unavailable: {readback_failure}"
-        observed = self.parameters.observe(self.parameters.address(group, parameter), raw, source="readback")
+        observed = self.parameters.observe(self.parameters.address(group, parameter, index=index), raw, source="readback")
         verification = (
             CommandVerification.UNAVAILABLE if observed.raw_value is None
             else CommandVerification.VERIFIED if observed.raw_value == value
             else CommandVerification.MISMATCH
         )
         details = (*result.details, ("requested_value", value), ("readback_value", observed.raw_value))
+        if index is not None:
+            peers = {}
+            for element in indexed_baseline or {}:
+                if element == index:
+                    continue
+                try:
+                    peer_raw = await self.hass.async_add_executor_job(partial(
+                        self.client.read_dmp_indexed, group, parameter, element, preemptible=True,
+                    ))
+                except (NiceBidiError, OSError):
+                    peer_raw = None
+                if self.command_executor.state.last_result is not result or readback_generation != self.observations.generation:
+                    if self.command_executor.state.last_result is result:
+                        self.command_executor.state.last_result = replace(result, verification=CommandVerification.UNAVAILABLE,
+                            details=(*result.details, ("readback_error", "obsolete_session")))
+                    self.async_update_listeners()
+                    return
+                peer = self.parameters.observe(self.parameters.address(group, parameter, index=element), peer_raw, source="readback")
+                peers[element] = peer.raw_value
+            changed = tuple(i for i, current in peers.items() if current is not None and current != indexed_baseline[i])
+            if changed:
+                verification = CommandVerification.MISMATCH
+            elif any(current is None for current in peers.values()) and verification is CommandVerification.VERIFIED:
+                verification = CommandVerification.UNAVAILABLE
+            details += (("motor_index", index), ("peer_readbacks", tuple(peers.items())), ("changed_peer_indexes", changed))
         if verification_error:
             details += (("readback_error", verification_error),)
         verified_result = replace(result, verification=verification, details=details)
         self.incidents.verification(command, verified_result)
         if self.command_executor.state.last_result is result:
             self.command_executor.state.last_result = verified_result
+        if index is not None:
+            self.async_update_listeners()
+            if verification is CommandVerification.MISMATCH:
+                raise HomeAssistantError("Motor verification failed: target mismatch or another motor value changed; no corrective write was sent")
+            return
         key = f"{group:02X}/{parameter:02X}"
         self.observations.apply_update({setting.key: observed.raw_value} if setting.legacy_status else {}, {key: raw.hex(" ") if raw else ""},
                                        source="readback", baseline=self.data)
@@ -1220,6 +1415,7 @@ class NiceBidiDataUpdateCoordinator(
 
     async def async_reconnect(self) -> None:
         """Force the current NHK/TLS session to be recreated."""
+        await self.motor_control.async_interrupt()
         if self.observations.closed:
             return
         self.observations.invalidate()
@@ -1237,6 +1433,7 @@ class NiceBidiDataUpdateCoordinator(
 
     async def async_shutdown(self) -> None:
         """Close the persistent connection."""
+        await self.motor_control.async_interrupt(close=True)
         self.observations.invalidate(close=True)
         self.configuration.close()
         await self.ecosystem.async_close()

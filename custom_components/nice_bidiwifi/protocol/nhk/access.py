@@ -36,6 +36,19 @@ def bounded_identifier(value: str, *, limit=128) -> str:
     return value
 
 
+def _optional_metadata(value: str | None, *, limit: int) -> str | None:
+    """Keep absent and empty optional attributes distinct without retaining secrets."""
+    if value is not None and (len(value) > limit or any(ord(char) < 32 for char in value)):
+        raise NiceProtocolError("Invalid paired-user metadata")
+    return value
+
+
+def _user_role(value: str) -> UserRole:
+    """The app compares recognized permission names without case sensitivity."""
+    normalized = value.casefold()
+    return UserRole(normalized) if normalized in UserRole._value2member_map_ else UserRole.UNKNOWN
+
+
 def setup_check(setup_code: str, challenge: str) -> str:
     if not re.fullmatch(r"[0-9A-Fa-f]{8}", challenge):
         raise NiceParameterError("Invalid enrollment challenge")
@@ -96,6 +109,9 @@ class PairedUser:
     role: UserRole
     description: str = ""
     pending: bool = False
+    client_type: str | None = None
+    os_version: str | None = None
+    notify: str | None = None
 
     @property
     def identity(self):
@@ -148,17 +164,16 @@ def parse_pairings(frame: bytes) -> PairingsSnapshot:
                 raise NiceProtocolError("Duplicate pairing identity")
             seen.add(identity)
             raw_role = node.get("perm", "wait" if pending else "unknown")
-            role = (
-                UserRole(raw_role)
-                if raw_role in UserRole._value2member_map_
-                else UserRole.UNKNOWN
-            )
+            role = _user_role(raw_role)
             user = PairedUser(
                 bounded_identifier(node.get("id", ""), limit=32),
                 *identity,
                 role,
                 bounded_identifier(node.get("desc") or " ", limit=96).strip(),
                 pending,
+                _optional_metadata(node.get("CType"), limit=64),
+                _optional_metadata(node.get("OSVer"), limit=64),
+                _optional_metadata(node.get("notify"), limit=16),
             )
             users.append(user)
     return PairingsSnapshot(tuple(users), complete=complete)
@@ -218,15 +233,33 @@ def user_change_body(target: PairedUser, role: UserRole) -> str:
         "username": target.username,
         "controllerID": target.controller_id,
         "perm": role.value,
-        "CType": "unknown",
-        "OSVer": "",
         "desc": target.description,
     }
+    for key, value in (("CType", target.client_type), ("OSVer", target.os_version), ("notify", target.notify)):
+        if value is not None:
+            attributes[key] = value
     return (
         "<User "
         + " ".join(f'{key}="{xml_escape(value)}"' for key, value in attributes.items())
         + "/>\r\n"
     )
+
+
+def user_metadata_preserved(before: PairedUser, after: PairedUser) -> bool:
+    """Check optional values when both snapshots explicitly report them.
+
+    A missing echo is not evidence that the module deleted a value. An explicit
+    changed or empty echo is contradictory and must not be reported as verified.
+    """
+    for name in ("client_type", "os_version", "notify"):
+        previous, current = getattr(before, name), getattr(after, name)
+        if previous is None or current is None:
+            continue
+        if name == "notify" and previous.casefold() in {"true", "false"} and current.casefold() in {"true", "false"}:
+            previous, current = previous.casefold(), current.casefold()
+        if previous != current:
+            return False
+    return True
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -255,9 +288,7 @@ def parse_enrollment(
         return EnrollmentReply(
             username,
             controller_id,
-            UserRole(raw_role)
-            if raw_role in UserRole._value2member_map_
-            else UserRole.UNKNOWN,
+            _user_role(raw_role),
             None,
         )
     try:
@@ -267,9 +298,5 @@ def parse_enrollment(
     if len(password) != 32:
         raise NiceProtocolError("Enrollment did not return a complete password")
     raw_role = node.get("perm", "unknown")
-    role = (
-        UserRole(raw_role)
-        if raw_role in UserRole._value2member_map_
-        else UserRole.UNKNOWN
-    )
+    role = _user_role(raw_role)
     return EnrollmentReply(username, controller_id, role, password)

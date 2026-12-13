@@ -25,7 +25,6 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.util import dt as dt_util
 
 from .client import NiceBidiStatus
 from .connection import NiceConnectionRoute, NiceRouteState
@@ -84,23 +83,54 @@ def _bluebus_fault_count(coordinator: NiceBidiDataUpdateCoordinator) -> int | No
     return sum(value in _BLUEBUS_FAULT_NAMES for value in status.bluebus_devices.values())
 
 
-def _interface_clock_offset(coordinator: NiceBidiDataUpdateCoordinator) -> int | None:
-    """Seconds the module clock is ahead (+) or behind (-) at the last STATUS read.
-
-    The module sends local time without a zone (seen: CET on a BiDi-WiFi 2.6.4), so it is read in
-    the Home Assistant time zone.
-    """
-    raw = coordinator.nhk_status_fields.get("NHK/InterfaceDate")
-    read_at = coordinator.nhk_status_read_at
-    if not raw or read_at is None:
-        return None
+def _zoned_timestamp(raw: str | datetime | None) -> datetime | None:
+    """Accept only timestamps that explicitly establish their UTC offset."""
     try:
-        module_time = datetime.fromisoformat(raw)
-    except ValueError:
+        value = datetime.fromisoformat(raw) if isinstance(raw, str) else raw
+        return value if isinstance(value, datetime) and value.utcoffset() is not None else None
+    except (ValueError, TypeError, OverflowError):
         return None
-    if module_time.tzinfo is None:
-        module_time = module_time.replace(tzinfo=dt_util.get_default_time_zone())
+
+
+def _interface_clock_reading(coordinator: NiceBidiDataUpdateCoordinator):
+    """Choose the most recent clock sample with a verified timestamp basis."""
+    samples = []
+    info = getattr(coordinator, "device_info", None)
+    candidates = (
+        (getattr(info, "interface_date", None), getattr(info, "interface_date_observed_at", None), "INFO/Interface/Date"),
+        (coordinator.nhk_status_fields.get("NHK/InterfaceDate"), coordinator.nhk_status_read_at, "STATUS/Interface/Date"),
+    )
+    for raw, captured, source in candidates:
+        module_time, read_at = _zoned_timestamp(raw), _zoned_timestamp(captured)
+        if module_time is not None and read_at is not None:
+            samples.append((raw, read_at, source, module_time))
+    return max(samples, key=lambda sample: sample[1]) if samples else None
+
+
+def _interface_clock_offset(coordinator: NiceBidiDataUpdateCoordinator) -> int | None:
+    """Clock offset at the last verified INFO or explicitly zoned STATUS sample.
+
+    INFO Date is UTC in the manufacturer app. An unzoned STATUS Date has no
+    established cross-model basis and must not inherit Home Assistant's zone.
+    """
+    reading = _interface_clock_reading(coordinator)
+    if reading is None:
+        return None
+    _raw, read_at, _source, module_time = reading
     return round((module_time - read_at).total_seconds())
+
+
+def _interface_clock_attributes(coordinator: NiceBidiDataUpdateCoordinator) -> dict:
+    reading = _interface_clock_reading(coordinator)
+    if reading is None:
+        return {"timestamp_basis": "unverified", "source": "none"}
+    raw, read_at, source, _module_time = reading
+    return {
+        "interface_clock": raw,
+        "read_at": read_at.isoformat(),
+        "source": source,
+        "timestamp_basis": "explicit_timezone",
+    }
 
 
 def _nhk_counter(key: str, coordinator: NiceBidiDataUpdateCoordinator) -> int | None:
@@ -862,14 +892,7 @@ SENSORS: tuple[NiceBidiSensorEntityDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:clock-alert-outline",
         value_fn=_interface_clock_offset,
-        extra_attributes_fn=lambda coordinator: {
-            key: value
-            for key, value in (
-                ("interface_clock", coordinator.nhk_status_fields.get("NHK/InterfaceDate")),
-                ("read_at", coordinator.nhk_status_read_at),
-            )
-            if value is not None
-        },
+        extra_attributes_fn=_interface_clock_attributes,
     ),
     NiceBidiSensorEntityDescription(
         key="interface_event_counter",

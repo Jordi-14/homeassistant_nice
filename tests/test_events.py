@@ -185,7 +185,11 @@ def test_event_parser_merges_payloads_in_one_frame() -> None:
     event = parse_nhk_event_frame(
         _t4_event("04 02 04 00 00 00 23 03 00", "04 40 00 00 4c")
     )[0]
-    assert event.position == 76.0
+    assert event.position is None
+    assert event.t4_raw_position == 76
+    assert event.t4_position_scale == "raw_unverified"
+    assert event.state == "open"
+    assert event.t4_state_payload_kind == "04/02"
     assert event.obstruction is True
     assert event.obstruction_source == "t4"
     assert event.t4_cause == "none"
@@ -339,23 +343,24 @@ def test_event_parser_filters_other_devices_and_bounds_text() -> None:
     assert parse_nhk_event_frame(only_other_device, device_id=1) == ()
 
 
-def test_event_parser_normalizes_live_t4_position() -> None:
+def test_event_parser_retains_unscaled_live_t4_quantity() -> None:
     """Validated CU_WIFI live frames feed the same normalized event path."""
     event = parse_nhk_event_frame(_live_position_event(0x00))[0]
 
     assert event.kind is NiceEventKind.LIVE_STATUS
-    assert event.category is NiceEventCategory.STATE_CHANGE
-    assert event.position == 76.0
+    assert event.category is NiceEventCategory.UNKNOWN
+    assert event.position is None
     assert event.t4_payload_kind == "04/40"
     assert event.t4_raw_position == 76
-    assert event.t4_position_scale == "percent"
+    assert event.t4_position_scale == "raw_unverified"
 
 
 def test_event_parser_keeps_terminal_04_40_state_position_only() -> None:
     """A coarse 04/40 endpoint byte cannot create a terminal state transition."""
     event = parse_nhk_event_frame(_live_position_event(0x04))[0]
 
-    assert event.position == 76.0
+    assert event.position is None
+    assert event.t4_raw_position == 76
     assert event.state is None
     assert event.t4_state == "open"
 
@@ -390,10 +395,10 @@ async def test_event_controller_keeps_motion_during_position_only_event(
     await asyncio.sleep(0)
 
     assert coordinator.data.state == "opening"
-    assert coordinator.data.position == 76.0
+    assert coordinator.data.position == 7.6
     assert coordinator.data.registers["NHK/T4Status"] == "open"
     assert coordinator.data.registers["NHK/T4StatusIgnored"] == "04/40_position_only"
-    assert coordinator.data.registers["NHK/T4InstantPosition"] == "76"
+    assert coordinator.data.registers["NHK/T4InstantPosition"] == "8"
     await coordinator.async_shutdown()
 
 
@@ -736,10 +741,10 @@ async def test_stop_after_recent_command_or_partial_stop_is_normal(
     await coordinator.async_shutdown()
 
 
-async def test_percent_scale_live_position_does_not_fake_implausible_travel(
+async def test_live_quantity_does_not_fake_implausible_encoder_travel(
     hass, monkeypatch
 ) -> None:
-    """A percent 04/40 value (96) is not an encoder position; only 04/11 is used."""
+    """A live quantity is not a fresh 04/11 read for travel diagnostics."""
     clock = _Clock(monkeypatch)
     events = async_capture_events(hass, "nice_bidiwifi_abnormal_stop")
     coordinator = await _abnormal_coordinator(
@@ -747,7 +752,7 @@ async def test_percent_scale_live_position_does_not_fake_implausible_travel(
     )
     controller = coordinator.event_controller
     controller._handle_raw_frame(_t4_event("04 40 01 00 60"))
-    assert coordinator.data.registers["NHK/T4InstantPositionScale"] == "percent"
+    assert coordinator.data.registers["NHK/T4InstantPositionScale"] == "raw_unverified"
     assert coordinator.data.registers["NHK/T4InstantPositionRaw"] == "96"
 
     controller._handle_raw_frame(_t4_event("04 02 83 00"))

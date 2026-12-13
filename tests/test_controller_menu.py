@@ -275,7 +275,7 @@ async def test_fresh_metadata_can_revoke_a_previously_scalar_write(hass):
     await owner.controller_menu.async_refresh()
     # The controller's new INFO requires indexing; the earlier scalar UI is stale.
     owner.client.dmp_info = {(4, 0x5A): replace(info, flags=0x81, array_size=2)}
-    with pytest.raises(HomeAssistantError, match="indexed"):
+    with pytest.raises(HomeAssistantError, match="metadata changed"):
         await owner.configuration.async_write(definition.key, 2.5)
     assert owner.client.dmp_writes == []
     await owner.async_shutdown()
@@ -411,7 +411,7 @@ async def test_preempted_menu_cannot_keep_expired_or_reset_grants(hass, change):
 
     def preempt(**kwargs):
         if change == "expiry":
-            menu.captured -= 31
+            menu.captured -= 301
         else:
             owner.observations.generation += 1
         raise NiceReadPreemptedError("higher priority work")

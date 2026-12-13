@@ -62,10 +62,12 @@ class CuwifiLiveStatus:
     event_class: str | None = None
     event_payload_hex: str | None = None  # 04/02 and 04/82 only
 
+    state_payload_kind: str | None = None
+
     @property
     def affects_gate_status(self) -> bool:
         """Return whether the payload carries a state or a position."""
-        return self.state is not None or self.position is not None
+        return self.state is not None or self.position is not None or self.raw_position is not None
 
 
 def merge_live_event_fields(
@@ -131,9 +133,9 @@ def _live_04_40_position(
         if 0 <= position_value <= LIVE_RAW_POSITION_OPEN:
             return round((position_value / LIVE_RAW_POSITION_OPEN) * 100.0, 1), "raw_0_7000"
         return None, "raw_0_7000"
-    if 0 <= position_value <= 100:
-        return float(position_value), "percent"
-    return None, None
+    # The app decodes a quantity, not a percent selected by recipient address.
+    # Preserve it for controller metadata or an explicit scalar calibration.
+    return None, "raw_unverified"
 
 
 def parse_cuwifi_live_status_payload(plain: bytes) -> CuwifiLiveStatus | None:
@@ -150,7 +152,7 @@ def parse_cuwifi_live_status_payload(plain: bytes) -> CuwifiLiveStatus | None:
         state = STATUS_BY_BYTE.get(message[2])
         position_value = int.from_bytes(message[3:5], "big")
         position, position_scale = _live_04_40_position(position_value, live_message.target)
-        if state is None and position is None:
+        if state is None and position is None and position_scale is None:
             return None
         return CuwifiLiveStatus(
             state=state,
@@ -187,7 +189,7 @@ def parse_cuwifi_live_status_payload(plain: bytes) -> CuwifiLiveStatus | None:
 
 def effective_live_state(live_status: CuwifiLiveStatus) -> str | None:
     """Return the state that a live T4 payload may apply to device state."""
-    if live_status.payload_kind == "04/40" and not movement_state(live_status):
+    if (live_status.state_payload_kind or live_status.payload_kind) == "04/40" and not movement_state(live_status):
         return None
     return live_status.state
 

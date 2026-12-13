@@ -256,9 +256,9 @@ Indexed source dependencies: 0. Full references are in the source inventory.
 
 Controller value format or operation is not verified.
 
-Missing: A symbol/register alone does not establish its type, scale, unit or procedure semantics.
+Missing: The native-derived parameter interpreter implements known function/format translation, numeric/signed/text reads, units, options and virtual ratios. A symbol alone still does not establish an unrecognized structure or an executable procedure.
 
-To unblock: Verify dynamic INFO and matching value fixtures, then add a scoped decoder and reviewed binding.
+To unblock: Extend the typed codec only with a verified native/consumer contract and fixtures. Retain read-only/blocked treatment for secrets, procedures and unknown structures.
 
 Indexed source dependencies: 0. Full references are in the source inventory.
 
@@ -274,11 +274,11 @@ Indexed source dependencies: 0. Full references are in the source inventory.
 
 ## `controller.index_identity`
 
-Indexed element identities and writes remain unverified.
+Additional indexed semantics remain unverified.
 
-Missing: An index is kept separate but is not assumed to be motor 1 or motor 2; model-specific layouts and write permissions are missing.
+Missing: The app's 25 bound motor parameters use its explicit M(index + 1) mapping and verified one-byte indexed SET codec. Other indexed parameters do not acquire motor identities or write permission.
 
-To unblock: Recover the model-specific index-to-motor/leaf mapping, units and SET contract with sanitized fixtures.
+To unblock: Extend the semantic allowlist only with a verified app mapping, codec and complete controller INFO/menu evidence. Wider-index SET formats remain unavailable.
 
 Indexed source dependencies: 0. Full references are in the source inventory.
 
@@ -296,7 +296,7 @@ Indexed source dependencies: 0. Full references are in the source inventory.
 
 Remaining native/model contracts need individual validation.
 
-Missing: The complete Pro 2.18 base and both arm64 splits have verified matching v2/v3 signer certificates, and the native bytes match. Audited read-only contracts are implemented; additional native procedures still require individual layout and model-specific hardware validation.
+Missing: The complete Pro 2.18 base and both arm64 splits have verified matching v2/v3 signer certificates, and the native bytes match. Audited metadata interpretation, receiver telemetry and indexed parameter encoding are implemented. Additional procedures still need their complete operation/recovery contracts.
 
 To unblock: Extend the fingerprinted native audit and add sanitized request/reply and model-specific fixtures before enabling additional bindings.
 
@@ -314,11 +314,11 @@ Indexed source dependencies: 118. Full references are in the source inventory.
 
 ## `mc824h.motor_parameter_layout`
 
-MC824H motor-specific settings unverified.
+MC824H motor settings need live beta comparison.
 
-Missing: Complete per-motor addressing, scales and write validation are not established.
+Missing: Motor mapping, metadata-driven reads and one-byte indexed writes are implemented from the app and native encoder. Specific MC824H firmware has not yet been compared on hardware with this implementation.
 
-To unblock: Capture app reads/writes and verify per-motor addressing and bounds on this model.
+To unblock: Compare the separate motor values and controller-advertised limits with Pro. Hardware feedback validates the port; it is not required to invent an index mapping already present in the app.
 
 Indexed source dependencies: 0. Full references are in the source inventory.
 

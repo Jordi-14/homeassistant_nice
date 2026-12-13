@@ -155,14 +155,19 @@ def merge_cuwifi_live_status(
     registers = dict(status.registers)
     if live_status.state is not None:
         registers["NHK/T4Status"] = live_status.state
+        registers["NHK/T4StatePayloadKind"] = live_status.state_payload_kind or live_status.payload_kind
         registers["NHK/T4StatusPayload"] = live_status.payload_hex
     if live_status.position is not None:
         registers["NHK/T4InstantPosition"] = str(round(live_status.position))
         registers["NHK/T4InstantPositionPayload"] = live_status.payload_hex
     if live_status.raw_position is not None:
         registers["NHK/T4InstantPositionRaw"] = str(live_status.raw_position)
+        registers["NHK/T4InstantPositionPayload"] = live_status.payload_hex
     if live_status.position_scale is not None:
         registers["NHK/T4InstantPositionScale"] = live_status.position_scale
+    if live_status.raw_position is not None and live_status.position_scale is not None:
+        registers["NHK/T4LatestPositionRaw"] = str(live_status.raw_position)
+        registers["NHK/T4LatestPositionScale"] = live_status.position_scale
     registers["NHK/T4PayloadKind"] = live_status.payload_kind
 
     position = live_status.position if live_status.position is not None else status.position
@@ -190,12 +195,24 @@ def parse_nhk_status_frames(frames: list[bytes], device_id: int = 1) -> NiceStat
         parsed = parse_nhk_status_xml(xml_payload(frame), device_id)
         if parsed is not None:
             # a CHANGE after the STATUS reply has no clock or counters: keep the STATUS ones
-            kept = {k: v for k, v in (status.registers if status else {}).items() if k in NHK_STATUS_FIELD_KEYS}
-            status = replace(parsed, registers={**kept, **parsed.registers})
+            position_keys = {
+                "NHK/T4InstantPosition", "NHK/T4InstantPositionRaw", "NHK/T4InstantPositionScale",
+                "NHK/T4InstantPositionPayload", "NHK/T4LatestPositionRaw", "NHK/T4LatestPositionScale",
+            }
+            kept = {k: v for k, v in (status.registers if status else {}).items()
+                    if k in NHK_STATUS_FIELD_KEYS or k in position_keys}
+            observed = set(parsed.observed_fields or ())
+            position = parsed.position
+            if status is not None and "position" not in observed and "position" in (status.observed_fields or ()):
+                observed.add("position")
+                position = status.position
+            status = replace(parsed, position=position, registers={**kept, **parsed.registers},
+                             observed_fields=frozenset(observed),
+                             fresh_registers=frozenset(kept) | (parsed.fresh_registers or frozenset()))
         for plain in decrypt_t4_payloads_from_frame(frame):
             live_status = parse_cuwifi_live_status_payload(plain)
             # event-only frames (no state or position) must not touch the gate status
-            if live_status is not None and live_status.affects_gate_status:
+            if live_status is not None and (live_status.affects_gate_status or live_status.raw_position is not None):
                 status = merge_cuwifi_live_status(status, live_status)
     if status is None:
         raise NiceProtocolError(

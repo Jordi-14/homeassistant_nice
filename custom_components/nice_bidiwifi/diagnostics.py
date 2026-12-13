@@ -104,6 +104,7 @@ def _device_info_diagnostics(device_info) -> dict[str, Any] | None:
         "device_product_detail": device_info.device_product_detail,
         "interface_name_present": device_info.interface_name is not None,
         "interface_date": device_info.interface_date,
+        "interface_date_observed_at": getattr(device_info, "interface_date_observed_at", None),
         "interface_zone": device_info.interface_zone,
         "interface_dst": device_info.interface_dst,
         "interface_commands": device_info.interface_commands,
@@ -223,6 +224,7 @@ async def async_get_config_entry_diagnostics(
                 None,
             ),
         },
+        "motor_control": coordinator.motor_control.report() if hasattr(coordinator, "motor_control") else {},
         "command": {
             "last_command": coordinator.last_command,
             "last_command_latency_ms": coordinator.last_command_latency_ms,

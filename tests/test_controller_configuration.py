@@ -181,13 +181,14 @@ async def test_indexed_values_stay_separate_and_never_become_a_scalar_motor_sett
     first = instance.configuration.view(definition.key, index=0)
     second = instance.configuration.view(definition.key, index=1)
     assert (first.value, second.value) == (20, 40)
-    assert not first.writable and first.gap == "controller.index_identity"
+    assert not first.writable and first.gap == "controller.menu_wire"
     first_entity = ConfigurationSensor(instance, config_entry(), definition, index=0)
     second_entity = ConfigurationSensor(instance, config_entry(), definition, index=1)
     assert first_entity.unique_id != second_entity.unique_id
-    assert "motor" not in first_entity.name.casefold()
+    assert first_entity.name.endswith("M1")
+    assert first_entity.extra_state_attributes["motor"] == "M1"
     instance.async_write_setting = AsyncMock()
-    with pytest.raises(HomeAssistantError, match="Indexed"):
+    with pytest.raises(HomeAssistantError, match="Pro controls"):
         await instance.configuration.async_write(definition.key, 30, index=0)
     instance.async_write_setting.assert_not_called()
     await instance.async_shutdown()
@@ -240,7 +241,9 @@ async def test_diagnostics_list_actions_using_the_existing_verified_binding(hass
     report = instance.configuration.report()
     assert report["ctrl_open_partial_1"]["operation"] == "t4.partial_open_1"
     assert report["ctrl_open_partial_1"]["state"] == "implemented"
-    assert report["ctrl_man_present_open_motor_1"]["gap"] == "controller.action_binding"
+    assert report["ctrl_man_present_open_motor_1"]["operation"] == "motor_cover.M1.open"
+    assert report["ctrl_man_present_open_motor_1"]["gap"] is None
+    assert not report["ctrl_man_present_open_motor_1"]["writable"]
     await instance.async_shutdown()
 
 

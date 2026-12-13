@@ -156,6 +156,7 @@ async def test_configuration_retry_keeps_loaded_setting_and_time_metadata(hass: 
         for setting in coordinator_module.SETTINGS.values()
     }
     client.dmp_info.update(dict.fromkeys(coordinator_module.SCALED_REGISTERS, scaled))
+    client.dmp_info.update(dict.fromkeys(coordinator_module.POSITION_INFO_REGISTERS, plain))
     diagnostic = decode_dmp_info(bytes.fromhex("010000400101"))
     client.dmp_info.update(dict.fromkeys(coordinator_module.DIAGNOSTIC_INFO_REGISTERS, diagnostic))
     client.dmp_info[(0x04, 0x03)] = decode_dmp_info(bytes.fromhex("0903078103"))
@@ -166,9 +167,17 @@ async def test_configuration_retry_keeps_loaded_setting_and_time_metadata(hass: 
 
     await instance._async_load_setting_info()
 
-    assert len(instance.setting_info) == len(coordinator_module.SETTINGS)
+    expected_legacy = {s.key for s in coordinator_module.SETTINGS.values() if not s.requires_menu_permission}
+    expected_scaled = {coordinator_module.SETTINGS_BY_REGISTER[binding].key for binding in coordinator_module.SCALED_REGISTERS if binding in coordinator_module.SETTINGS_BY_REGISTER}
+    expected_positions = {
+        coordinator_module.SETTINGS_BY_REGISTER[binding].key
+        for binding in coordinator_module.POSITION_INFO_REGISTERS
+        if binding in coordinator_module.SETTINGS_BY_REGISTER
+    }
+    assert set(instance.setting_info) == expected_legacy | expected_scaled | expected_positions
     assert instance.register_info == {
-        "04/5A": scaled, "04/5C": scaled, "04/91": scaled, "04/D1": diagnostic, "04/D2": diagnostic
+        "04/5A": scaled, "04/5C": scaled, "04/91": scaled, "04/D1": diagnostic, "04/D2": diagnostic,
+        "04/11": plain, "04/18": plain, "04/19": plain
     }
     assert instance.controller_configuration is None
     assert instance._setting_info_task is None
@@ -181,7 +190,7 @@ async def test_configuration_retry_keeps_loaded_setting_and_time_metadata(hass: 
 
     assert instance.controller_configuration == "RBA3R10, RB600"
     assert client.dmp_info_reads[first_reads:] == [(0x04, 0x03, True)]
-    assert len(instance.register_info) == 5
+    assert len(instance.register_info) == 8
     assert instance._setting_info_task is completed_task
 
 
@@ -3014,11 +3023,9 @@ async def test_extended_scan_reads_nhk_status_fields_once(hass: HomeAssistant) -
     assert client.nhk_status_reads == 2
 
 
-async def test_interface_clock_offset_uses_the_home_assistant_time_zone(hass: HomeAssistant) -> None:
-    """The module sends local time without a zone (CET here): 21:37:10 local at 20:37:20 UTC = -10 s."""
+async def test_interface_clock_offset_does_not_guess_the_home_assistant_time_zone(hass: HomeAssistant) -> None:
+    """An unzoned STATUS date is not a verified cross-model instant."""
     from datetime import UTC, datetime
-
-    from homeassistant.util import dt as dt_util
 
     from custom_components.nice_bidiwifi.sensor import _interface_clock_offset
 
@@ -3026,8 +3033,50 @@ async def test_interface_clock_offset_uses_the_home_assistant_time_zone(hass: Ho
     instance = _coordinator(hass)
     instance.nhk_status_fields = {"NHK/InterfaceDate": "2026-11-15T21:37:10"}
     instance.nhk_status_read_at = datetime(2026, 11, 15, 20, 37, 20, tzinfo=UTC)
-    assert dt_util.get_default_time_zone().key == "Europe/Warsaw"
+    assert _interface_clock_offset(instance) is None
+
+    instance.nhk_status_fields = {"NHK/InterfaceDate": "2026-11-15T20:37:10Z"}
     assert _interface_clock_offset(instance) == -10
 
-    instance.nhk_status_fields = {"NHK/InterfaceDate": "garbage"}
-    assert _interface_clock_offset(instance) is None
+
+async def test_position_metadata_loads_without_pro_controls(hass: HomeAssistant) -> None:
+    instance = _coordinator(hass)
+    client = FakeClient()
+    info = decode_dmp_info(bytes.fromhex("022514010000ffff0018"))
+    client.dmp_info = dict.fromkeys(coordinator_module.POSITION_INFO_REGISTERS, info)
+    instance.client = client
+    await instance._async_load_setting_info()
+    await instance._async_load_setting_info()
+    for group, parameter in coordinator_module.POSITION_INFO_REGISTERS:
+        assert instance.parameters.info_for(instance.parameters.address(group, parameter)) == info
+        assert client.dmp_info_reads.count((group, parameter, True)) == 1
+
+
+async def test_cached_position_warning_does_not_override_fresh_coordinates(hass: HomeAssistant) -> None:
+    instance = _coordinator(hass)
+    instance._extended_status_cache = replace(make_status(), registers={
+        "Position/Invalid": "outside_reported_endpoints",
+        "Position/OpenInCurrentUnits": "4694",
+    })
+    fresh = replace(make_status(position=50), registers={"04/11": "0b b8"})
+    result = instance._merge_cached_extended_status(fresh)
+    assert result.position == 50
+    assert "Position/Invalid" not in result.registers
+    assert "Position/OpenInCurrentUnits" not in result.registers
+
+
+async def test_indexed_motor_limits_clear_a_false_scalar_repair(hass, hass_storage):
+    from custom_components.nice_bidiwifi.protocol.t4.info import DmpInfo
+    _stored_limits(hass_storage, 16735679)
+    instance = await _limits_coordinator(hass)
+    await _limits_poll(instance, 68652)
+    assert _issue(hass) is not None
+    instance.parameters.record_info(instance.parameters.address(4, 0x18),
+        DmpInfo(2, 0, 0x13, 0x81, minimum=0, maximum=65535, step=1, array_size=2))
+    await _limits_poll(instance, 68652)
+    await hass.async_block_till_done()
+    assert instance.controller_limits_changed is None
+    assert instance._last_open_position is None
+    assert _issue(hass) is None
+    assert hass_storage[LIMITS_KEY]["data"] == {}
+    await instance.async_shutdown()

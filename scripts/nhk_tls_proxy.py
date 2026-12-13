@@ -11,6 +11,7 @@ import argparse
 import json
 import os
 import re
+import signal
 import socket
 import ssl
 import sys
@@ -19,14 +20,21 @@ import time
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
 from pathlib import Path
+from types import ModuleType
 from typing import TextIO
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
-from scripts._standalone_client import load_client_module  # noqa: E402
-
-load_client_module(REPO_ROOT)
+# This tool needs only pure codecs. Importing the integration package normally
+# also loads Home Assistant setup when HA happens to be installed on the host.
+# Keep standalone startup independent of that optional runtime.
+PACKAGE_NAME = "custom_components.nice_bidiwifi"
+if PACKAGE_NAME not in sys.modules:
+    package = ModuleType(PACKAGE_NAME)
+    package.__path__ = [str(REPO_ROOT / "custom_components" / "nice_bidiwifi")]
+    package.__package__ = PACKAGE_NAME
+    sys.modules[PACKAGE_NAME] = package
 
 from custom_components.nice_bidiwifi.protocol.nhk.codec import (  # noqa: E402
     frame_xml,
@@ -159,6 +167,7 @@ def relay_session(
     session: int,
     blocked_types: set[str],
     idle_timeout: float,
+    shutdown: threading.Event | None = None,
 ) -> None:
     """Forward each direction independently so unsolicited events are preserved."""
     stop = threading.Event()
@@ -168,14 +177,14 @@ def relay_session(
     def pump(source: ssl.SSLSocket, target: ssl.SSLSocket, direction: str) -> None:
         reader = FrameReader(source)
         try:
-            while not stop.is_set():
+            while not stop.is_set() and not (shutdown is not None and shutdown.is_set()):
                 try:
                     frame = reader.read()
                 except TimeoutError:
                     if time.monotonic() - activity[0] >= idle_timeout:
                         break
                     continue
-                if not frame:
+                if not frame or shutdown is not None and shutdown.is_set():
                     break
                 activity[0] = time.monotonic()
                 if direction == "app_to_bidi":
@@ -206,7 +215,8 @@ def relay_session(
         for thread in threads:
             thread.start()
         while not stop.wait(0.2):
-            pass
+            if shutdown is not None and shutdown.is_set():
+                break
     finally:
         stop.set()
         for stream in (downstream, upstream):
@@ -245,8 +255,10 @@ def parse_args() -> argparse.Namespace:
     return args
 
 
-def serve(args: argparse.Namespace) -> None:
+def serve(args: argparse.Namespace, shutdown: threading.Event | None = None) -> None:
     """Serve one app session at a time and close both sockets on exit."""
+    if shutdown is None:
+        shutdown = threading.Event()
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(args.cert, args.key)
@@ -264,11 +276,15 @@ def serve(args: argparse.Namespace) -> None:
                 listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 listener.bind((args.listen_host, args.listen_port))
                 listener.listen(5)
+                listener.settimeout(0.2)
                 print("Proxy ready. PAIR is blocked; other app commands are forwarded to the real gate.")
                 print("Close the app and press Ctrl-C when finished. Keep raw logs and the TLS key private.")
                 session = 0
-                while True:
-                    raw_client, _ = listener.accept()
+                while not shutdown.is_set():
+                    try:
+                        raw_client, _ = listener.accept()
+                    except TimeoutError:
+                        continue
                     session += 1
                     try:
                         with raw_client:
@@ -279,7 +295,7 @@ def serve(args: argparse.Namespace) -> None:
                                         print(f"Session {session}: app and BiDi TLS established.")
                                         downstream.settimeout(1)
                                         upstream.settimeout(1)
-                                        relay_session(downstream, upstream, capture, session, blocked, args.idle_timeout)
+                                        relay_session(downstream, upstream, capture, session, blocked, args.idle_timeout, shutdown)
                     except (OSError, ValueError):
                         print(f"Session {session}: connection failed. Check the selected proxy and real BiDi address.")
         finally:
@@ -287,8 +303,22 @@ def serve(args: argparse.Namespace) -> None:
                 raw.close()
 
 
-if __name__ == "__main__":
+def main() -> None:
+    """Request orderly shutdown instead of injecting KeyboardInterrupt."""
+    args = parse_args()
+    shutdown = threading.Event()
+
+    def request_shutdown(_signum: int, _frame: object) -> None:
+        shutdown.set()
+
+    previous = signal.signal(signal.SIGINT, request_shutdown)
     try:
-        serve(parse_args())
-    except KeyboardInterrupt:
+        serve(args, shutdown)
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    if shutdown.is_set():
         print("\nProxy stopped; connections closed.")
+
+
+if __name__ == "__main__":
+    main()
