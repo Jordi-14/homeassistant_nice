@@ -1,6 +1,6 @@
 # Individual motor covers: 0.9.1
 
-This beta adds optional individual motor covers and capability-based parameter
+This release includes optional individual motor covers and capability-based parameter
 entity discovery. It includes all parameter interpretation and permission-refresh
 improvements from b3. Individual movement uses the app's manual commands with a
 Home Assistant target watcher; hardware validation remains pending.

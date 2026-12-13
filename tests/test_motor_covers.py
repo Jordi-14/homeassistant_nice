@@ -795,6 +795,7 @@ async def test_unexpected_peer_motion_or_reversal_stops_individual_control(
 async def test_authentication_is_renewed_during_longer_moves_and_role_revocation_stops(
     hass, monkeypatch
 ):
+    from custom_components.nice_bidiwifi.errors import NicePermissionError
     from custom_components.nice_bidiwifi.protocol.nhk.access import (
         PairedUser,
         PairingsSnapshot,
@@ -804,25 +805,32 @@ async def test_authentication_is_renewed_during_longer_moves_and_role_revocation
     owner = await fixture_owner(hass, monkeypatch)
     owner.client.step = 10
     monkeypatch.setattr(motor_control, "AUTH_REFRESH_SECONDS", 0.01)
+    # Isolate permission revocation from the independent progress/travel tests.
+    monkeypatch.setattr(motor_control, "PROGRESS_TIMEOUT", 5)
+    monkeypatch.setattr(motor_control, "MAX_TRAVEL_SECONDS", 10)
+    monkeypatch.setattr(motor_control, "FEEDBACK_MAX_AGE", 5)
+    revoke = threading.Event()
+    denied_at = []
+    require_admin = owner.access.require_admin
+    def checked_admin():
+        try:
+            require_admin()
+        except NicePermissionError:
+            # Finish any frame already committing at the last successful
+            # permission check, then fence all subsequently queued repeats.
+            with owner.client._motor_send_lock:
+                denied_at.append(len(owner.client.motor_calls))
+            raise
+    monkeypatch.setattr(owner.access, "require_admin", checked_admin)
+    owner.client.read_pairings = lambda **kwargs: PairingsSnapshot((
+        PairedUser("1", "user", "source", UserRole.USER if revoke.is_set() else UserRole.ADMIN),))
     try:
         await owner.motor_control.async_move(0, 100)
-        revoked_at = []
-        refresh = owner.access.async_refresh
-        async def inspect(**kwargs):
-            snapshot = await refresh(**kwargs)
-            if owner.access.role is UserRole.USER:
-                # A frame already committing at the last permission check may
-                # finish; queued repeats must be rejected after this boundary.
-                with owner.client._motor_send_lock:
-                    revoked_at.append(len(owner.client.motor_calls))
-            return snapshot
-        monkeypatch.setattr(owner.access, "async_refresh", inspect)
-        owner.client.read_pairings = lambda **kwargs: PairingsSnapshot(
-            (PairedUser("1", "user", "source", UserRole.USER),))
+        revoke.set()
         await finished(owner)
-        assert revoked_at
+        assert denied_at
         assert owner.client.motor_calls[0] == (0, "open")
-        assert owner.client.motor_calls[revoked_at[0]:] == [(0, "stop")]
+        assert owner.client.motor_calls[denied_at[0]:] == [(0, "stop")]
         assert owner.motor_control.last_error in {"NicePermissionError", "NiceParameterError"}
     finally:
         await owner.async_shutdown()
