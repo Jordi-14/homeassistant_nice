@@ -176,8 +176,9 @@ def _unknown_status() -> NiceBidiStatus:
 
 
 LIMITS_STORAGE_VERSION = 1
-# normal open positions vary by ~5 % (5024-5271); the fault left 39, 66 and 3018 (-42 %)
-LIMITS_DROP_RATIO = 0.75
+# normal open positions vary by ~5 % (5024-5271, 6005-6217); the faults left 39, 66,
+# 3018 (-42 %) and 4694 (-24 %, a NewRobus that kept opening after showing 100 %)
+LIMITS_DROP_RATIO = 0.85
 # Read-only registers shown with the scale from their INFO (electric lock, suction cup, starting torque time).
 POSITION_INFO_REGISTERS = ((0x04, 0x11), (0x04, 0x18), (0x04, 0x19))
 SCALED_REGISTERS = ((0x04, 0x5A), (0x04, 0x5C), (0x04, 0x91))
