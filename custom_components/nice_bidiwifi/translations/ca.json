@@ -521,7 +521,8 @@
           "installer_cancel": "Sol·licita cancel·lació d’un procediment",
           "ecosystem": "HA i automatitzacions Nice existents",
           "pro_controls": "Controls Pro",
-          "receiver": "Receptor i comandaments"
+          "receiver": "Receptor i comandaments",
+          "controller_settings": "Ajustos del controlador"
         }
       },
       "inspect_users": {
@@ -657,6 +658,13 @@
         "description": "Inspecciona el receptor integrat del controlador, si és compatible. Primer comprova les metadades i després crea un repte temporal. No programa comandaments ni canvia els protocols habilitats. No consulta el receptor OXI extern.\n\n{summary}",
         "data": {
           "confirm": "Executa la inspecció autenticada"
+        }
+      },
+      "controller_settings": {
+        "title": "Ajustos del controlador",
+        "description": "Desactiva aquesta opció per impedir canvis als paràmetres del controlador des de les entitats, els serveis i les automatitzacions. Les ordres de la porta i les lectures continuen disponibles. Els controls Pro es configuren per separat.",
+        "data": {
+          "allow_controller_setting_changes": "Permet canvis als ajustos del controlador"
         }
       }
     },

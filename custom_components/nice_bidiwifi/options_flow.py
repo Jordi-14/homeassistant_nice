@@ -12,6 +12,7 @@ from .protocol.nhk.access import UserRole
 from .installer_catalog import PROCEDURES, PROCEDURES_BY_KEY
 from .runtime import get_coordinator
 from .controller_menu import CONF_PRO_CONTROLS
+from .controller_editing import CONF_ALLOW_CONTROLLER_EDITS
 
 
 def receiver_inspection_error(error):
@@ -47,6 +48,7 @@ class NiceAccessOptionsFlow(OptionsFlow):
             menu_options=[
                 "inspect_users",
                 "pro_controls",
+                "controller_settings",
                 "receiver",
                 "ecosystem",
                 "installer",
@@ -146,6 +148,22 @@ class NiceAccessOptionsFlow(OptionsFlow):
             errors=errors,
             description_placeholders={"summary": summary},
         )
+
+    async def async_step_controller_settings(self, user_input=None):
+        owner = self._owner()
+        if owner is None:
+            return self.async_abort(reason="not_loaded")
+        if user_input is not None:
+            options = dict(self._entry.options) | {
+                CONF_ALLOW_CONTROLLER_EDITS: user_input.get(CONF_ALLOW_CONTROLLER_EDITS) is True}
+            # Update the entry before any async boundary: queued write guards
+            # immediately observe an opt-out, including before a reload.
+            self.hass.config_entries.async_update_entry(self._entry, options=options)
+            owner.async_update_listeners()
+            return self.async_create_entry(title="", data=options)
+        return self.async_show_form(step_id="controller_settings", data_schema=vol.Schema({
+            vol.Required(CONF_ALLOW_CONTROLLER_EDITS,
+                         default=self._entry.options.get(CONF_ALLOW_CONTROLLER_EDITS, True)): bool}))
 
     async def async_step_pro_controls(self, user_input=None):
         owner = self._owner()

@@ -521,7 +521,8 @@
           "installer_cancel": "Request procedure cancellation",
           "ecosystem": "HA and existing Nice automations",
           "pro_controls": "Pro controls",
-          "receiver": "Receiver and remotes"
+          "receiver": "Receiver and remotes",
+          "controller_settings": "Controller settings"
         }
       },
       "inspect_users": {
@@ -657,6 +658,13 @@
         "description": "Inspects the controller built-in radio when supported. Checks metadata first, then establishes a temporary session challenge. It does not program remotes or change enabled protocols. The external OXI receiver is a separate device.\n\n{summary}",
         "data": {
           "confirm": "Run authenticated inspection"
+        }
+      },
+      "controller_settings": {
+        "title": "Controller settings",
+        "description": "Turn this off to prevent controller parameter changes from entities, services and automations. Gate commands and readings remain available. Pro controls are configured separately.",
+        "data": {
+          "allow_controller_setting_changes": "Allow controller setting changes"
         }
       }
     },
