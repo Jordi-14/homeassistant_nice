@@ -1,4 +1,4 @@
-# Individual motor covers: 0.9.1
+# Individual motor covers: 0.9.2
 
 This release includes optional individual motor covers and capability-based parameter
 entity discovery. It includes all parameter interpretation and permission-refresh
@@ -158,7 +158,7 @@ setting controls the action sequence; it is not a verified motor-routing selecto
 
 ## Install and first comparison
 
-1. Select **v0.9.1** in HACS, install and restart HA.
+1. Select **v0.9.2** in HACS, install and restart HA.
 2. Keep the existing entry and controller settings. On a two-motor controller,
    use an administrator account and enable Pro controls. Allow the initial
    metadata reads to complete.
