@@ -695,6 +695,43 @@ async def test_command_returns_before_post_command_refresh_finishes(
     await instance._async_cancel_post_command_refresh()
 
 
+async def test_brief_read_failure_keeps_the_last_status(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A short outage keeps the last status instead of making entities unavailable."""
+    instance = _coordinator(hass)
+    client = FakeClient()
+    instance.client = client
+    now = [1000.0]
+    monkeypatch.setattr(coordinator_module.time, "monotonic", lambda: now[0])
+    instance.async_set_updated_data(await instance._async_update_data())
+    previous = instance.data
+
+    client.read_status_error = NiceBidiConnectionError("device did not respond")
+    now[0] += 30
+    assert await instance._async_update_data() is previous
+    assert instance.connection_state == coordinator_module.CONNECTION_STATE_FAILED
+    assert instance.update_interval == coordinator_module.UPDATE_FAILURE_RETRY_INTERVAL
+
+    now[0] += coordinator_module.UPDATE_FAILURE_GRACE_SECONDS
+    with pytest.raises(UpdateFailed):
+        await instance._async_update_data()
+    assert instance.update_interval == coordinator_module.ERROR_UPDATE_INTERVAL
+
+
+async def test_read_failure_without_a_recent_success_is_still_an_update_failure(
+    hass: HomeAssistant,
+) -> None:
+    instance = _coordinator(hass)
+    client = FakeClient()
+    client.read_status_error = NiceBidiConnectionError("offline")
+    instance.client = client
+
+    with pytest.raises(UpdateFailed):
+        await instance._async_update_data()
+
+
 async def test_update_data_maps_connection_failure(hass: HomeAssistant) -> None:
     """Test connection error handling."""
     instance = _coordinator(hass)

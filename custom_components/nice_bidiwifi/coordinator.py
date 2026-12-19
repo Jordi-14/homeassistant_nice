@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio  # noqa: F401 - re-exported for compatibility with existing tests.
 from functools import partial
 from dataclasses import fields, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 import logging
 import time
 
@@ -133,6 +133,10 @@ SETTING_INFO_ATTEMPTS = 3
 MAX_CONFIGURATION_ENTRIES = 16
 
 EXTENDED_STATUS_REFRESH_SECONDS = 300.0
+# Keep the last status through a brief outage instead of making every entity
+# unavailable, and retry sooner; a fallback route usually takes over quickly.
+UPDATE_FAILURE_GRACE_SECONDS = 90.0
+UPDATE_FAILURE_RETRY_INTERVAL = timedelta(seconds=10)
 
 DEP_MOVEMENT_ACTIONS = {
     DEP_ACTION_PARTIAL_OPEN_1,
@@ -245,6 +249,7 @@ class NiceBidiDataUpdateCoordinator(
         self.command_executor.state.last_result: NiceCommandResult | None = None
         self.connection_runtime.last_error: str | None = None
         self.connection_runtime.last_successful_update: datetime | None = None
+        self._last_success_monotonic: float | None = None
         self.position_controller._init_position_state(hass, entry)
         self._extended_status_cache: NiceBidiStatus | None = None
         # Value format (DMP INFO) of each writable setting, read once from the controller.
@@ -361,6 +366,10 @@ class NiceBidiDataUpdateCoordinator(
             self.event_controller.mark_reconnecting()
             self._set_connection_state(CONNECTION_STATE_FAILED)
             self.connection_runtime.last_error = str(err)
+            if self._update_failure_tolerated():
+                _LOGGER.debug("Nice status read failed; keeping the last status: %s", err)
+                self.update_interval = UPDATE_FAILURE_RETRY_INTERVAL
+                return self.data
             self.update_interval = ERROR_UPDATE_INTERVAL
             self.position_controller._clear_position_simulation()
             raise UpdateFailed(str(err)) from err
@@ -817,6 +826,15 @@ class NiceBidiDataUpdateCoordinator(
         """Return true when INFO advertises readable NHK status properties."""
         return bool(self.capabilities and self.capabilities.readable_status)
 
+    def _update_failure_tolerated(self) -> bool:
+        """Return whether a failed read is recent enough to keep the last status."""
+        last_success = self._last_success_monotonic
+        return (
+            self.data is not None
+            and last_success is not None
+            and time.monotonic() - last_success <= UPDATE_FAILURE_GRACE_SECONDS
+        )
+
     def _store_successful_status(self, status: NiceBidiStatus) -> None:
         """Store successful status read metadata."""
         if self.device_info is not None:
@@ -830,6 +848,7 @@ class NiceBidiDataUpdateCoordinator(
         self._set_connection_state(CONNECTION_STATE_CONNECTED)
         self.connection_runtime.last_error = None
         self.connection_runtime.last_successful_update = datetime.now(UTC)
+        self._last_success_monotonic = time.monotonic()
         if status.position is not None and (status.observed_fields is None or "position" in status.observed_fields):
             self.position_controller.estimator.reporting_observed = True
             self.position_controller.estimator.last_known_position = status.position
