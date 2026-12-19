@@ -3080,3 +3080,31 @@ async def test_indexed_motor_limits_clear_a_false_scalar_repair(hass, hass_stora
     assert _issue(hass) is None
     assert hass_storage[LIMITS_KEY]["data"] == {}
     await instance.async_shutdown()
+
+
+async def test_stale_stopped_read_after_command_keeps_the_movement(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A read can still report the previous stop just after a movement command."""
+    instance = _coordinator(hass)
+    client = FakeClient()
+    client.read_status_result = make_status(state="stopped", position=None, current_position=None)
+    instance.client = client
+    now = [1000.0]
+    monkeypatch.setattr(position_module.time, "monotonic", lambda: now[0])
+    instance._position_reporting_observed = True
+    instance._last_known_position = 98.0
+    instance.async_set_updated_data(await instance._async_update_data())
+
+    await instance._async_send_action("close", refresh=False)
+    assert instance.position_controller.animation.action == "close"
+
+    now[0] += 0.8
+    instance.async_set_updated_data(await instance._async_update_data())
+    assert instance.position_controller.animation.action == "close"
+
+    now[0] += position_module.POSITION_SIMULATION_START_GRACE_SECONDS
+    instance.async_set_updated_data(await instance._async_update_data())
+    assert instance.position_controller.animation.action is None
+    await instance._async_cancel_position_simulation()
