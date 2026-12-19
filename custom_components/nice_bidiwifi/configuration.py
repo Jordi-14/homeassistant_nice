@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .controller_editing import editing_block_reason
+
 import asyncio
 from collections import Counter
 from dataclasses import dataclass
@@ -538,6 +540,8 @@ class ControllerConfiguration:
             reason = "Configuration writes are blocked during calibration"
         elif owner.observations.closed:
             reason = "Integration is shutting down"
+        if setting is not None and (locked := editing_block_reason(owner)) is not None:
+            reason, gap = locked, None
         return ConfigurationView(
             "available" if value is not None else "unavailable",
             reason,

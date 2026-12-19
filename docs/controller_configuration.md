@@ -398,3 +398,24 @@ Bindings below are cross-checked evidence, not universal device support or write
 | `STD_WIFI_MAC` | `unresolved` | blocked | controller.binding_map |
 | `STD_WIFI_SETUP_CODE` | `unresolved` | blocked | controller.binding_map |
 | `UNKNOWN_48644` | `unresolved` | blocked | controller.binding_map |
+
+
+## Lock controller setting changes
+
+In the integration's configuration menu, open **Controller settings** and turn
+**Allow controller setting changes** off to lock controller parameter editing.
+This covers legacy BusT4 controls, Pro scalar and indexed settings, services and
+automations. A queued write checks the current option again immediately before
+transmission. A command already transmitted cannot be undone by this option.
+
+Gate commands, status readings, individual motor movement and HA's own position
+calibration remain available. Pro controls still determine which advanced
+configuration UI is offered; they do not override this editing lock. Existing
+administrator, stationary-gate, metadata and permission checks still apply when
+editing is enabled.
+
+The option defaults to enabled for compatibility with existing installations.
+Turning it off makes setting controls unavailable for editing and retains their
+readback sensors. It does not change module accounts, enable or hide entities in
+HA's registry, or change any controller parameter. Turning it back on restores
+editing subject to the existing permissions and your saved entity choices.

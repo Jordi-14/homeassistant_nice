@@ -20,6 +20,7 @@ from homeassistant.util import dt as dt_util
 from .calibration import NiceBidiCalibrationController
 from .capabilities import NiceCapabilityService
 from .motor_control import MotorControlRuntime
+from .controller_editing import editing_block_reason, require_controller_editing
 from .protocol.t4.limit_reference import LIMIT_FORMAT_KEY, limit_format
 from .calibration_constants import (  # noqa: F401 - re-exported for compatibility.
     CALIBRATION_COMMAND_PAUSE_SECONDS,
@@ -963,6 +964,8 @@ class NiceBidiDataUpdateCoordinator(
         setting_override=None,
     ) -> None:
         """Write a BusT4/DMP register and refresh extended status."""
+        if reason := editing_block_reason(self):
+            raise HomeAssistantError(reason)
         setting = setting_override or SETTINGS_BY_REGISTER.get((group, parameter))
         if setting_override is not None and TYPED_SETTINGS_BY_REGISTER.get((group, parameter)) != setting_override:
             raise HomeAssistantError("Unknown typed parameter definition")
@@ -1023,6 +1026,8 @@ class NiceBidiDataUpdateCoordinator(
 
     async def async_write_indexed_setting(self, setting: DmpSetting, value: int, index: int, *, expected_info=None, expected_ratio=None) -> None:
         """Change one app-identified motor element; read back the complete vector."""
+        if reason := editing_block_reason(self):
+            raise HomeAssistantError(reason)
         if MOTOR_SETTINGS.get((setting.group, setting.parameter)) != setting:
             raise HomeAssistantError("Motor setting is not in the reviewed catalog")
         if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < MAX_MOTOR_ELEMENTS:
@@ -1062,6 +1067,7 @@ class NiceBidiDataUpdateCoordinator(
                 raise HomeAssistantError(str(error)) from error
 
     def _prepare_indexed_parameter_write(self, setting, value, index):
+        require_controller_editing(self)
         if self.motor_control.busy:
             raise NiceParameterError("Configuration writes are blocked during individual motor movement")
         self.configuration.sync_session()
@@ -1094,6 +1100,7 @@ class NiceBidiDataUpdateCoordinator(
         )
 
     def _require_parameter_context(self, setting, expected_info, expected_ratio):
+        require_controller_editing(self)
         if setting.local_only and self.active_connection_route != "local":
             raise HomeAssistantError("The app restricts this parameter to a local connection")
         if expected_info is not None and self.parameters.metadata(setting) != expected_info:
@@ -1107,6 +1114,8 @@ class NiceBidiDataUpdateCoordinator(
         *, for_display=False,
     ) -> str | None:
         """Return a device-specific block reason for a reviewed setting."""
+        if reason := editing_block_reason(self):
+            return reason
         if self.motor_control.busy:
             return "Configuration writes are blocked during individual motor movement"
         if self.controller_menu.requires_menu(setting):
@@ -1120,6 +1129,7 @@ class NiceBidiDataUpdateCoordinator(
 
     def _prepare_parameter_write(self, setting: DmpSetting, value: int):
         """Validate before side effects and again after asynchronous boundaries."""
+        require_controller_editing(self)
         if self.motor_control.busy:
             raise NiceParameterError("Configuration writes are blocked during individual motor movement")
         self.configuration.sync_session()
