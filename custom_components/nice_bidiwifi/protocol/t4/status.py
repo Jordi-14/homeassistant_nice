@@ -5,6 +5,7 @@ from __future__ import annotations
 from ...models.status import NiceStatus
 from .info import DmpInfo
 from .coordinates import interpret_coordinates
+from .limit_reference import LIMIT_FORMAT_KEY, limit_format
 from .values import ParameterCodec
 from .bluebus import decode_bluebus_devices
 from .io import decode_hardware_diagnostic
@@ -204,6 +205,13 @@ def status_from_dmp_registers(
             "Position/OpenInCurrentUnits": str(coordinates.open_in_current_units),
             "Position/ClosedInCurrentUnits": str(coordinates.closed_in_current_units),
         }
+    if "04/18" in registers:
+        # Stamp the decoder actually used by this poll. Empty explicitly
+        # replaces any earlier verified stamp when INFO is not available.
+        coordinate_registers[LIMIT_FORMAT_KEY] = (
+            limit_format(position_metadata.get("04/18"), transformation_ratio)
+            if position_metadata and opened is not None else None
+        ) or ""
     invalid_reason = (
         "coordinate_metadata_incompatible"
         if position_metadata

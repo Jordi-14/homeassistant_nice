@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .protocol.t4.limit_reference import LIMIT_FORMAT_KEY
+
 from dataclasses import dataclass, fields, replace
 from datetime import UTC, datetime
 import time
@@ -189,6 +191,8 @@ class ObservationStore:
                 for key in list(self._registers):
                     if is_position_sample_register(key):
                         self._registers.pop(key, None)
+        if "open_position" in fresh:
+            self._registers.pop(LIMIT_FORMAT_KEY, None)
         coordinate_fields = {"current_position", "open_position", "closed_position"}
         geometry_accepted = coordinate_fields.issubset(fresh) and all(
             self._values[name].value is not None for name in coordinate_fields
@@ -204,6 +208,8 @@ class ObservationStore:
             else status.registers.keys()
         )
         for key in keys:
+            if key == LIMIT_FORMAT_KEY and "open_position" not in fresh:
+                continue
             if key in POSITION_GEOMETRY_REGISTERS:
                 if not geometry_accepted:
                     continue
@@ -245,6 +251,8 @@ class ObservationStore:
             )
             for name in ("open_position", "closed_position")
         )
+        if "open_position" in values:
+            self._registers.pop(LIMIT_FORMAT_KEY, None)
         coordinate_fields = {"current_position", "open_position", "closed_position"}
         geometry_accepted = coordinate_fields.issubset(values) and all(
             values[name] is not None for name in coordinate_fields
@@ -266,6 +274,8 @@ class ObservationStore:
                 self._registers.pop(key, None)
         accepted_registers = set()
         for key, value in registers.items():
+            if key == LIMIT_FORMAT_KEY and "open_position" not in values:
+                continue
             if key in POSITION_GEOMETRY_REGISTERS:
                 if not geometry_accepted and ("position" not in values or endpoints_changed):
                     continue

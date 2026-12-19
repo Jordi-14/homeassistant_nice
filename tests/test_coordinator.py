@@ -33,7 +33,11 @@ from custom_components.nice_bidiwifi.const import DOMAIN
 from custom_components.nice_bidiwifi.coordinator import NiceBidiDataUpdateCoordinator
 from custom_components.nice_bidiwifi.errors import NiceReadPreemptedError
 from custom_components.nice_bidiwifi.models.capabilities import NiceCapabilities
-from custom_components.nice_bidiwifi.protocol.t4.info import decode_dmp_info
+from custom_components.nice_bidiwifi.protocol.t4.info import DmpInfo, decode_dmp_info
+from custom_components.nice_bidiwifi.protocol.t4.limit_reference import (
+    LIMIT_FORMAT_KEY,
+    limit_format,
+)
 from tests.conftest import FakeClient, config_entry_data, make_device_info, make_status
 
 
@@ -2693,6 +2697,23 @@ async def test_obstacle_seed_not_advertised(hass: HomeAssistant) -> None:
     assert instance.nhk_obstacle_seed == "not_advertised"
 
 
+LIMIT_TEST_INFO = DmpInfo(4, 0, 0x13, 1, minimum=0, maximum=0xFFFFFFFF, step=1)
+LIMIT_TEST_FORMAT = limit_format(LIMIT_TEST_INFO)
+
+
+def _install_limit_format(instance):
+    instance.parameters.record_info(instance.parameters.address(4, 0x18), LIMIT_TEST_INFO)
+
+
+def _verified_limit_status(**kwargs):
+    status = make_status(**kwargs)
+    return replace(status, registers=dict(status.registers) | {LIMIT_FORMAT_KEY: LIMIT_TEST_FORMAT})
+
+
+def _baseline(value):
+    return {"open_position": value, "format": LIMIT_TEST_FORMAT}
+
+
 async def test_controller_limit_drop_raises_and_clears_repair_issue(
     hass: HomeAssistant,
 ) -> None:
@@ -2700,13 +2721,14 @@ async def test_controller_limit_drop_raises_and_clears_repair_issue(
     from homeassistant.helpers import issue_registry as ir
 
     instance = _coordinator(hass)
+    _install_limit_format(instance)
     client = FakeClient()
     instance.client = client
     issue_id = f"controller_limits_changed_{instance.config_entry.entry_id}"
     registry = ir.async_get(hass)
 
     async def poll(open_position: int, current: int = 5000):
-        client.read_status_result = make_status(
+        client.read_status_result = _verified_limit_status(
             open_position=open_position, current_position=current, position=77.0
         )
         return await instance._async_update_data()
@@ -2760,11 +2782,12 @@ async def test_controller_limit_drop_is_one_abnormal_event_with_a_scan(
     """Cycle 4: 04/18 5114 -> 39 fires one bus event and one scan request."""
     events = async_capture_events(hass, "nice_bidiwifi_abnormal_stop")
     instance = _coordinator(hass)
+    _install_limit_format(instance)
     client = FakeClient()
     instance.client = client
 
     async def poll(open_position: int) -> None:
-        client.read_status_result = make_status(state="open", open_position=open_position)
+        client.read_status_result = _verified_limit_status(state="open", open_position=open_position)
         instance.async_set_updated_data(await instance._async_update_data())
 
     scans = []
@@ -2794,11 +2817,12 @@ async def test_controller_limit_drop_is_one_abnormal_event_with_a_scan(
 
 async def test_small_open_position_change_is_not_flagged(hass: HomeAssistant) -> None:
     instance = _coordinator(hass)
+    _install_limit_format(instance)
     client = FakeClient()
     instance.client = client
     # 6217 -> 6005 (-3.4 %) is the largest normal step seen on a NewRobus
     for open_position in (5247, 5263, 6217, 6005):
-        client.read_status_result = make_status(open_position=open_position)
+        client.read_status_result = _verified_limit_status(open_position=open_position)
         await instance._async_update_data()
         assert instance.controller_limits_changed is None
 
@@ -2812,13 +2836,14 @@ def _stored_limits(hass_storage, value: int) -> None:
         "version": 1,
         "minor_version": 1,
         "key": LIMITS_KEY,
-        "data": {"open_position": value},
+        "data": _baseline(value),
     }
 
 
 async def _limits_coordinator(hass: HomeAssistant) -> NiceBidiDataUpdateCoordinator:
     """Build a coordinator the way setup does: baseline loaded before the first poll."""
     instance = _coordinator(hass)
+    _install_limit_format(instance)
     instance.client = FakeClient()
     instance.async_refresh = AsyncMock()
     await instance.async_load_limits_baseline()
@@ -2826,7 +2851,7 @@ async def _limits_coordinator(hass: HomeAssistant) -> NiceBidiDataUpdateCoordina
 
 
 async def _limits_poll(instance, open_position: int) -> None:
-    instance.client.read_status_result = make_status(
+    instance.client.read_status_result = _verified_limit_status(
         state="open", open_position=open_position
     )
     # the real refresh stores the result; a drop with data present is a live one
@@ -2898,7 +2923,7 @@ async def test_baseline_is_saved_only_when_it_changes(
     await _limits_poll(instance, 5024)
     await _limits_poll(instance, 5024)
     await hass.async_block_till_done()
-    instance._limits_store.async_save.assert_awaited_once_with({"open_position": 5024})
+    instance._limits_store.async_save.assert_awaited_once_with(_baseline(5024))
     assert instance._last_open_position == 5024
     await instance.async_shutdown()
 
@@ -2910,7 +2935,7 @@ async def test_first_value_without_stored_data_is_saved(
     await _limits_poll(instance, 39)
     await hass.async_block_till_done()
     assert instance.controller_limits_changed is None
-    assert hass_storage[LIMITS_KEY]["data"] == {"open_position": 39}
+    assert hass_storage[LIMITS_KEY]["data"] == _baseline(39)
     await instance.async_shutdown()
 
 
@@ -2943,7 +2968,7 @@ async def test_fix_flow_accepts_the_new_limits(
     assert instance._last_open_position == 39
     assert instance.controller_limits_changed is None
     assert _issue(hass) is None
-    assert hass_storage[LIMITS_KEY]["data"] == {"open_position": 39}
+    assert hass_storage[LIMITS_KEY]["data"] == _baseline(39)
     await instance.async_shutdown()
 
 

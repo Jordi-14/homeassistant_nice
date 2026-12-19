@@ -20,6 +20,7 @@ from homeassistant.util import dt as dt_util
 from .calibration import NiceBidiCalibrationController
 from .capabilities import NiceCapabilityService
 from .motor_control import MotorControlRuntime
+from .protocol.t4.limit_reference import LIMIT_FORMAT_KEY, limit_format
 from .calibration_constants import (  # noqa: F401 - re-exported for compatibility.
     CALIBRATION_COMMAND_PAUSE_SECONDS,
     CALIBRATION_ENDPOINT_TOLERANCE,
@@ -260,6 +261,7 @@ class NiceBidiDataUpdateCoordinator(
         self._extended_status_next_refresh_monotonic = 0.0
         self._extended_scan_requests = 0
         self._last_open_position: int | None = None
+        self._last_limits_format: str | None = None
         self._limits_store = controller_limits_store(hass, entry.entry_id)
         self.diagnostic_state.limits_changed: dict | None = None
         # LOCAL-DIAGNOSTIC(pr55): stale maneuver-log baseline; see coordinator.py:_cache_extended_status.
@@ -513,8 +515,12 @@ class NiceBidiDataUpdateCoordinator(
             _LOGGER.warning("Nice controller limits could not be loaded: %s", err)
             return
         value = stored.get("open_position") if isinstance(stored, dict) else None
-        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        decoder = stored.get("format") if isinstance(stored, dict) else None
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0 and isinstance(decoder, str) and decoder:
             self._last_open_position = value
+            self._last_limits_format = decoder
+        # Version-1 records without a decoder are unverified legacy baselines.
+        # They are replaced by the first typed observation, never compared.
 
     def _track_controller_limits(self, status: NiceBidiStatus) -> None:
         """Flag a sharp drop of the controller open position (runs on the loop)."""
@@ -528,14 +534,23 @@ class NiceBidiDataUpdateCoordinator(
         if any(info is not None and info.indexed and info.array_size != 1 for info in hints):
             if self._last_open_position is not None:
                 self._last_open_position = None
+                self._last_limits_format = None
                 self.tasks.create(self._limits_store.async_save({}), "nice-limits-save")
             if self.diagnostic_state.limits_changed is not None:
                 self.diagnostic_state.limits_changed = None
                 ir.async_delete_issue(self.hass, DOMAIN, self._limits_issue_id)
             return
         opened = status.open_position
+        decoder = self._verified_limits_format(status)
         baseline = self._last_open_position
-        if opened is None:
+        if decoder is None:
+            return
+        if self._last_limits_format != decoder:
+            # Different encoding/units invalidate the comparison, not the gate.
+            self._set_limits_baseline(opened, decoder)
+            if self.diagnostic_state.limits_changed is not None:
+                self.diagnostic_state.limits_changed = None
+                ir.async_delete_issue(self.hass, DOMAIN, self._limits_issue_id)
             return
         if baseline is not None and opened < LIMITS_DROP_RATIO * baseline:
             if self.diagnostic_state.limits_changed is None:
@@ -566,24 +581,34 @@ class NiceBidiDataUpdateCoordinator(
                 "open_position": opened,
             }
             return
-        self._set_limits_baseline(opened)
+        self._set_limits_baseline(opened, decoder)
         if self.diagnostic_state.limits_changed is not None:
             self.diagnostic_state.limits_changed = None
             ir.async_delete_issue(self.hass, DOMAIN, self._limits_issue_id)
 
-    def _set_limits_baseline(self, value: int) -> None:
+    def _verified_limits_format(self, status):
+        if status is None or not isinstance(status.open_position, int) or isinstance(status.open_position, bool) or status.open_position < 0:
+            return None
+        decoder = status.registers.get(LIMIT_FORMAT_KEY)
+        current = limit_format(self.parameters.info_for(self.parameters.address(4, 0x18)),
+                               self.parameters.position_ratio())
+        return decoder if decoder and decoder == current else None
+
+    def _set_limits_baseline(self, value: int, decoder: str) -> None:
         """Keep the open-position baseline and save it when it changes."""
-        if value == self._last_open_position:
+        if value == self._last_open_position and decoder == self._last_limits_format:
             return
         self._last_open_position = value
-        self.tasks.create(self._limits_store.async_save({"open_position": value}), "nice-limits-save")
+        self._last_limits_format = decoder
+        self.tasks.create(self._limits_store.async_save({"open_position": value, "format": decoder}), "nice-limits-save")
 
     def async_accept_controller_limits(self) -> bool:
         """Make the current open position the baseline; return false when unknown."""
         opened = self.data.open_position if self.data else None
-        if opened is None:
+        decoder = self._verified_limits_format(self.data)
+        if decoder is None:
             return False
-        self._set_limits_baseline(opened)
+        self._set_limits_baseline(opened, decoder)
         self.diagnostic_state.limits_changed = None
         ir.async_delete_issue(self.hass, DOMAIN, self._limits_issue_id)
         return True
@@ -802,7 +827,7 @@ class NiceBidiDataUpdateCoordinator(
         cached = self._extended_status_cache
         if cached is None:
             return status
-        registers = {key: value for key, value in cached.registers.items() if not key.startswith("Position/")}
+        registers = {key: value for key, value in cached.registers.items() if not key.startswith("Position/") and key != LIMIT_FORMAT_KEY}
         registers.update(status.registers)
         values = {
             name: getattr(status if STATUS_FIELD_REGISTERS.get(name) in status.registers else cached, name)

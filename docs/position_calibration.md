@@ -505,3 +505,21 @@ interpreted as percent solely from the recipient address may need compatible
 metadata or a new explicit HA scalar calibration before intermediate position
 reporting is available again. This is HA stopping calibration, not manufacturer
 travel-limit learning.
+
+## Controller opening-limit warnings
+
+A sudden decrease of more than 15% in a verified scalar opening limit raises the
+existing controller-limits repair. This is a diagnostic warning; it does not
+change controller settings or repair a lost physical travel reference.
+
+The comparison waits for INFO that establishes how the opening-limit reading is
+decoded. A startup value read before INFO arrives is not saved or compared, even
+if INFO becomes available later during that same update. Saved references include
+the byte order, width, signedness, units and conversion factor. A compatible
+reference survives a restart. If its interpretation changes, the first fresh,
+verified reading becomes the new reference without a false drop warning.
+
+Old saved references without this decoding information are discarded once on
+upgrade. Multi-motor arrays do not become one shared scalar reference. This
+monitoring is separate from Home Assistant's position calibration and never
+starts a calibration or moves the gate.
