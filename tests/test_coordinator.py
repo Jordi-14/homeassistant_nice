@@ -2741,6 +2741,18 @@ async def test_controller_limit_drop_raises_and_clears_repair_issue(
         "open_position": 3018,
     }
 
+    # 2026-12-10 (#87): 6162 -> 4694 (-24 %) while the gate kept opening must be flagged
+    await poll(6162)
+    assert instance.controller_limits_changed is None
+    await poll(4694)
+    assert instance.controller_limits_changed == {
+        "previous_open_position": 6162,
+        "open_position": 4694,
+    }
+    issue = registry.async_get_issue(DOMAIN, issue_id)
+    assert issue is not None
+    assert issue.translation_placeholders == {"previous": "6162", "current": "4694"}
+
 
 async def test_controller_limit_drop_is_one_abnormal_event_with_a_scan(
     hass: HomeAssistant,
@@ -2784,10 +2796,11 @@ async def test_small_open_position_change_is_not_flagged(hass: HomeAssistant) ->
     instance = _coordinator(hass)
     client = FakeClient()
     instance.client = client
-    for open_position in (5247, 5263):
+    # 6217 -> 6005 (-3.4 %) is the largest normal step seen on a NewRobus
+    for open_position in (5247, 5263, 6217, 6005):
         client.read_status_result = make_status(open_position=open_position)
         await instance._async_update_data()
-    assert instance.controller_limits_changed is None
+        assert instance.controller_limits_changed is None
 
 
 LIMITS_KEY = f"{DOMAIN}.controller_limits.entry-1"
