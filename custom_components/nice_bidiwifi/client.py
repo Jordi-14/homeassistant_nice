@@ -190,6 +190,11 @@ class NiceBidiClient:
         self.session_state = SessionState()
         self._transport: FrameTransport | None = None
         self._dispatcher: ResponseDispatcher | None = None
+        # Listener bookkeeping must never wait for the session/network lock:
+        # HA registers and removes listeners directly on its event loop.
+        # Lock order: session -> callback -> dispatcher bookkeeping. Callback
+        # paths never acquire the session lock, and never do I/O or reader joins.
+        self._callback_lock = threading.Lock()
         self._event_callbacks: list[RawEventCallback] = []
         self._event_failure_callbacks: list[ReaderFailureCallback] = []
         self._session_id = 0
@@ -233,22 +238,29 @@ class NiceBidiClient:
 
     def _set_transport(self, transport: FrameTransport) -> None:
         """Set the active transport and its sole reader."""
-        self._transport = transport
-        self._dispatcher = ResponseDispatcher(transport)
-        for callback in self._event_callbacks:
-            self._dispatcher.add_event_callback(callback)
-        for callback in self._event_failure_callbacks:
-            self._dispatcher.add_failure_callback(callback)
+        dispatcher = ResponseDispatcher(transport)
+        with self._callback_lock:
+            self._transport = transport
+            self._dispatcher = dispatcher
+            for callback in self._event_callbacks:
+                dispatcher.add_event_callback(callback)
+            for callback in self._event_failure_callbacks:
+                dispatcher.add_failure_callback(callback)
 
     def add_event_callback(self, callback: RawEventCallback) -> Callable[[], None]:
         """Register a callback for unsolicited protocol frames."""
-        with self._lock:
+        with self._callback_lock:
             self._event_callbacks.append(callback)
             if self._dispatcher is not None:
                 self._dispatcher.add_event_callback(callback)
 
+        removed = False
         def remove() -> None:
-            with self._lock:
+            nonlocal removed
+            with self._callback_lock:
+                if removed:
+                    return
+                removed = True
                 if callback in self._event_callbacks:
                     self._event_callbacks.remove(callback)
                 if self._dispatcher is not None:
@@ -261,13 +273,18 @@ class NiceBidiClient:
         callback: ReaderFailureCallback,
     ) -> Callable[[], None]:
         """Register a callback for an interrupted unsolicited-event stream."""
-        with self._lock:
+        with self._callback_lock:
             self._event_failure_callbacks.append(callback)
             if self._dispatcher is not None:
                 self._dispatcher.add_failure_callback(callback)
 
+        removed = False
         def remove() -> None:
-            with self._lock:
+            nonlocal removed
+            with self._callback_lock:
+                if removed:
+                    return
+                removed = True
                 if callback in self._event_failure_callbacks:
                     self._event_failure_callbacks.remove(callback)
                 if self._dispatcher is not None:
@@ -1138,10 +1155,13 @@ class NiceBidiClient:
         self._connect_locked()
 
     def _close_locked(self) -> None:
-        transport = self._transport
-        dispatcher = self._dispatcher
-        self._transport = None
-        self._dispatcher = None
+        # Detach under the same short lock used by registration/reconnection.
+        # Never hold it while closing a dispatcher, joining a reader or doing I/O.
+        with self._callback_lock:
+            transport = self._transport
+            dispatcher = self._dispatcher
+            self._transport = None
+            self._dispatcher = None
         if dispatcher is not None:
             try:
                 dispatcher.close()
