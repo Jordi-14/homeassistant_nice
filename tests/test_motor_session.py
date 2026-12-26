@@ -109,7 +109,11 @@ class DelayedMotorTransport:
                     + base64.b64encode(xor_sha256(raw, key)).decode()
                     + "</T4></Interface>"
                 )
-                delay = None if self.drop_reads else self.read_delay[index]
+                delay = (
+                    None
+                    if self.drop_reads and self.action_count
+                    else self.read_delay[index]
+                )
         else:
             raise AssertionError(f"Unexpected network operation {kind}")
         response_id = (
@@ -312,7 +316,14 @@ async def test_selected_target_stops_while_peer_reply_is_pending(hass, monkeypat
         await wait_for(lambda: bool(transport.actions("stop")))
         stop = transport.actions("stop")[0][0]
         assert any(d == ("get", 1) and t < stop for t, _, d in transport.trace)
-        assert not any(d == ("get", 1) and t < stop for t, _, d in transport.replies)
+        first_pulse = transport.actions("open")[0][0]
+        prepared_ids = {
+            i for t, i, d in transport.replies if d[0] == "get" and t < first_pulse
+        }
+        assert not any(
+            d == ("get", 1) and i not in prepared_ids and t < stop
+            for t, i, d in transport.replies
+        )
         await finished(owner)
         assert owner.motor_control.last_reason == "target_reached"
         assert len(transport.actions("open")) == 1
@@ -413,8 +424,13 @@ async def test_stop_dispatches_before_pending_read_and_ack_replies(hass, monkeyp
         await wait_for(lambda: bool(transport.actions("stop")))
         stopped = transport.actions("stop")[0][0]
         assert stopped - asked < 0.25
+        first_pulse = transport.actions("open")[0][0]
+        prepared_ids = {
+            i for t, i, d in transport.replies if d[0] == "get" and t < first_pulse
+        }
         assert not any(
-            d[0] in {"open", "get"} and t < stopped for t, _, d in transport.replies
+            d[0] in {"open", "get"} and i not in prepared_ids and t < stopped
+            for t, i, d in transport.replies
         )
         await stop
         await asyncio.gather(request, return_exceptions=True)
@@ -574,4 +590,32 @@ async def test_queued_stop_precedes_and_fences_a_queued_repeat(hass, monkeypatch
             session._dispatch.release()
         await asyncio.gather(pulse, stop, return_exceptions=True)
         router.end_motor_session(session)
+        await clean(owner, router)
+
+
+async def test_slow_menu_and_real_delayed_feedback_still_dispatch_first_pulse(
+    hass, monkeypatch
+):
+    owner, router, _, transport = await real_owner(hass, monkeypatch)
+    transport.positions[1] = 0
+    transport.read_delay = {0: 0.73, 1: 0.73}
+    refresh = owner.controller_menu.async_refresh
+
+    async def slow_menu(**kwargs):
+        await asyncio.sleep(2.2)  # Longer than the unchanged two-second feedback limit.
+        return await refresh(**kwargs)
+
+    monkeypatch.setattr(owner.controller_menu, "async_refresh", slow_menu)
+    try:
+        await owner.motor_control.async_move(1, 5)
+        pulses = transport.actions("open")
+        assert pulses and pulses[0][2] == ("open", 1)
+        latest_selected = max(
+            t for t, _, d in transport.replies if d == ("get", 1) and t < pulses[0][0]
+        )
+        assert pulses[0][0] - latest_selected < motor_control.FEEDBACK_MAX_AGE
+        assert transport.positions[0] == 0
+        await owner.motor_control.async_stop(1)
+        assert owner.motor_control.last_stop == "accepted"
+    finally:
         await clean(owner, router)

@@ -1,4 +1,4 @@
-# Individual motor covers: 0.9.3
+# Individual motor covers: 0.9.4b1
 
 This release includes optional individual motor covers and capability-based parameter
 entity discovery. It includes all parameter interpretation and permission-refresh
@@ -76,6 +76,14 @@ with a cover does not change any stored target, force, speed or partial profile.
 Before starting, the integration refreshes motor INFO, current positions and
 limits, checks that both leaves are stationary, and obtains fresh administrator
 and menu evidence. It takes ownership of one individual movement at a time.
+
+From 0.9.4b1, the menu refresh and route reservation happen before the final two
+stationary current-position samples. Both motors are read independently on that
+reserved route. This prevents a slow menu refresh from expiring the feedback
+before the first command. Movement during preparation, stale feedback, changed
+limits/metadata and changed device/session still reject the request before a
+movement pulse. Command expiry and feedback expiry have distinct diagnostic
+messages. The feedback, progress and maximum travel deadlines are unchanged.
 
 The native Pro commands are manual hold-to-run commands. MyNice Pro's mover
 sends on touch-down and repeats every 400 ms during a long press, using an
@@ -158,7 +166,7 @@ setting controls the action sequence; it is not a verified motor-routing selecto
 
 ## Install and first comparison
 
-1. Select **v0.9.3** in HACS, install and restart HA.
+1. Select **v0.9.4b1** in HACS, install and restart HA.
 2. Keep the existing entry and controller settings. On a two-motor controller,
    use an administrator account and enable Pro controls. Allow the initial
    metadata reads to complete.
