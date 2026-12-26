@@ -18,7 +18,12 @@ class RuntimeTasks:
         # A caller often stores this handle in its own _task field. Inline
         # completion under HA's eager default can clear that field before
         # the assignment and leave a finished task blocking future work.
-        task = self._hass.async_create_task(coroutine, name=name, eager_start=False)
+        # These are owned runtime jobs, not awaited entry-setup prerequisites.
+        # HA must not include slow optional reads (or their executor children)
+        # in its startup barrier. Ownership/cancellation remains ours below.
+        task = self._hass.async_create_background_task(
+            coroutine, name=name or "nice-runtime", eager_start=False
+        )
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return task

@@ -444,17 +444,63 @@ class MotorControlRuntime:
             raise NiceParameterError(
                 "Individual motor positions or limits are unavailable/incomparable"
             )
-        await asyncio.sleep(FEEDBACK_INTERVAL)
-        await self._read(operation, (0x11,), motors, feedback=True)
+        # Freeze the verified limits/decoder before further preparation. A
+        # menu/role refresh can be slow; it must not age our final feedback.
+        operation.parameters = self.position_parameters()
+        operation.metadata = self.metadata()
+        operation.ratio = owner.configuration.position_ratio()
+        operation.limits = tuple(
+            (position.opened, position.closed) for position in positions
+        )
+        await owner.controller_menu.async_refresh()
+        self._context(operation)
+        # Reserve the authenticated route before final stationary samples, so
+        # queued optional scans cannot age them before the first movement send.
+        operation.channel = await owner.hass.async_add_executor_job(
+            partial(
+                owner.client.open_motor_session,
+                operation.scope,
+                before_dispatch=lambda: self._context(operation),
+            )
+        )
+        self._context(operation)
+
+        async def sample_current():
+            results = await asyncio.gather(
+                *(
+                    self._read(operation, (0x11,), (motor,), feedback=True)
+                    for motor in motors
+                ),
+                return_exceptions=True,
+            )
+            for result in results:
+                if isinstance(result, BaseException):
+                    raise result
+            result = [self.position(i) for i in motors]
+            now = time.monotonic()
+            if any(
+                position is None
+                or not 0 <= now - position.captured <= FEEDBACK_MAX_AGE
+                for position in result
+            ):
+                raise NiceParameterError("Fresh stationary motor feedback is required")
+            return result
+
+        fresh = await sample_current()
         if any(
-            abs(self.position(i).measured_percent - previous.measured_percent) > 0.1
-            for i, previous in enumerate(positions)
+            abs(current.measured_percent - previous.measured_percent) > 0.1
+            for current, previous in zip(fresh, positions, strict=True)
+        ):
+            raise NiceParameterError("A motor moved during preparation")
+        await asyncio.sleep(FEEDBACK_INTERVAL)
+        latest = await sample_current()
+        if any(
+            abs(current.measured_percent - previous.measured_percent) > 0.1
+            for current, previous in zip(latest, fresh, strict=True)
         ):
             raise NiceParameterError(
                 "All motors must be stationary before individual movement"
             )
-        await owner.controller_menu.async_refresh()
-        self._context(operation)
         position = self.position(operation.motor)
         if position is None:
             raise NiceParameterError("Motor position is unavailable")
@@ -629,9 +675,6 @@ class MotorControlRuntime:
         try:
             if not await self._prepare(operation):
                 return
-            operation.channel = await owner.hass.async_add_executor_job(partial(
-                owner.client.open_motor_session, operation.scope,
-                before_dispatch=lambda: self._context(operation)))
             self._context(operation)
             operation.started_at = time.monotonic()
             operation.authentication = asyncio.create_task(self._refresh_authority(operation))
@@ -656,14 +699,10 @@ class MotorControlRuntime:
                             raise NiceParameterError(
                                 "Motor controller menu context expired"
                             )
-                        if (
-                            time.monotonic() >= expires
-                            or time.monotonic() - operation.last_feedback
-                            > FEEDBACK_MAX_AGE
-                        ):
-                            raise NiceParameterError(
-                                "Motor command or feedback expired before dispatch"
-                            )
+                        if time.monotonic() >= expires:
+                            raise NiceParameterError("Motor command expired before dispatch")
+                        if time.monotonic() - operation.last_feedback > FEEDBACK_MAX_AGE:
+                            raise NiceParameterError("Motor feedback expired before dispatch")
                         if operation.transmitted and time.monotonic() - operation.last_pulse > max(0.5, HEARTBEAT_SECONDS * 2):
                             raise NiceParameterError("Motor heartbeat deadline expired; no restart attempted")
                         best_position = operation.best_position
@@ -683,10 +722,9 @@ class MotorControlRuntime:
                             )
                         if operation.peer is not None:
                             peer = self.position(1 - operation.motor)
-                            if (
-                                peer is None
-                                or abs(peer.measured_percent - operation.peer) > 0.5
-                            ):
+                            if peer is None or time.monotonic() - peer.captured > FEEDBACK_MAX_AGE:
+                                raise NiceParameterError("Other motor feedback expired before dispatch")
+                            if abs(peer.measured_percent - operation.peer) > 0.5:
                                 raise NiceParameterError(
                                     "The other motor moved before dispatch"
                                 )
