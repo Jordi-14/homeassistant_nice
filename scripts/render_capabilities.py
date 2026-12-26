@@ -448,6 +448,30 @@ def documents() -> dict[str, str]:
         "",
         "B11 is the phase testing beta. It does not authorize a stable release. Collect ordinary-use feedback and the outstanding matrix evidence before a separate release-candidate/stable readiness decision.", "",
     ]
+    configuration.extend([
+        "",
+        "## Lock controller setting changes",
+        "",
+        "In the integration's configuration menu, open **Controller settings** and turn",
+        "**Allow controller setting changes** off to lock controller parameter editing.",
+        "This covers legacy BusT4 controls, Pro scalar and indexed settings, services and",
+        "automations. A queued write checks the current option again immediately before",
+        "transmission. A command already transmitted cannot be undone by this option.",
+        "",
+        "Gate commands, status readings, individual motor movement and HA's own position",
+        "calibration remain available. Pro controls still determine which advanced",
+        "configuration UI is offered; they do not override this editing lock. Existing",
+        "administrator, stationary-gate, metadata and permission checks still apply when",
+        "editing is enabled.",
+        "",
+        "The option defaults to enabled for compatibility with existing installations.",
+        "Turning it off makes setting controls unavailable for editing and retains their",
+        "readback sensors. It does not change module accounts, enable or hide entities in",
+        "HA's registry, or change any controller parameter. Turning it back on restores",
+        "editing subject to the existing permissions and your saved entity choices.",
+        "",
+    ])
+
     return {
         "docs/app_parity.md": "\n".join(lines) + "\n",
         "docs/protocol_gaps.md": "\n".join(gaps),

@@ -17,6 +17,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from .controller_catalog import PARAMETERS_BY_REGISTER
 from homeassistant.exceptions import HomeAssistantError
 
+from .controller_editing import editing_block_reason
 from .errors import NiceBidiError, NiceParameterError, NiceReadPreemptedError
 from .permission_context import DISPLAY_PERMISSION_MAX_AGE, WRITE_PERMISSION_MAX_AGE
 from .protocol.t4.menu import MenuEntry, MenuPermission, MenuRole
@@ -357,6 +358,7 @@ class ControllerMenu:
             if profile is MenuRole.UNKNOWN
             else "available",
             "pro_controls_enabled": self.enabled,
+            "allow_controller_setting_changes": editing_block_reason(self._owner) is None,
             "menu_profile": str(profile),
             "context_purpose": "display_cache; writes renew and verify at dispatch",
             "profile_basis": "explicit_Pro_menu_selection",
