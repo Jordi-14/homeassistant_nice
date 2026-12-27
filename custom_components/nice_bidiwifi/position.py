@@ -695,6 +695,10 @@ class NiceBidiPositionController(RuntimeController["NiceBidiDataUpdateCoordinato
                     self.animation.confirmed_moving = True
                 return
             if status.state in {STATE_STOPPED, STATE_PARTIALLY_OPEN}:
+                # A status read just after a command can still report the
+                # previous stop before the interface reports the new movement.
+                if self._position_simulation_within_start_grace():
+                    return
                 self._hold_position_simulation()
             return
 
@@ -709,14 +713,19 @@ class NiceBidiPositionController(RuntimeController["NiceBidiDataUpdateCoordinato
 
         if self.animation.action is None:
             return
-        if not self.animation.confirmed_moving:
-            started = self.animation.started_monotonic
-            if (
-                started is not None
-                and time.monotonic() - started < POSITION_SIMULATION_START_GRACE_SECONDS
-            ):
-                return
+        if self._position_simulation_within_start_grace():
+            return
         self._clear_position_simulation(notify=False)
+
+    def _position_simulation_within_start_grace(self) -> bool:
+        """Return whether a commanded movement may still be waiting to start."""
+        if self.animation.action is None or self.animation.confirmed_moving:
+            return False
+        started = self.animation.started_monotonic
+        return (
+            started is not None
+            and time.monotonic() - started < POSITION_SIMULATION_START_GRACE_SECONDS
+        )
 
     def _observe_position_speed(self, status: NiceBidiStatus) -> None:
         """Learn movement speed from consecutive live position samples."""
